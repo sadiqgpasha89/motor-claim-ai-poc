@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -12,10 +13,13 @@ from ..config import get_settings
 from ..db import get_db
 from ..errors import DomainError, ErrorCode
 from ..models import Claim, Document, Policy, Task, User
-from ..schemas import ClaimIn, EstimateIn
+from ..schemas import ClaimIn, EstimateIn, InfoResponseIn
 from ..security import Role, current_user, require_roles
 from ..serializers import assert_claim_access, claim_360, claim_brief
 from ..services import audit, documents, orchestrator, ratecard
+from ..services.agentic import doc_reader
+
+log = logging.getLogger("motorclaim.claims")
 
 router = APIRouter(prefix="/claims", tags=["claims"])
 
@@ -117,15 +121,49 @@ async def upload_document(
         raise DomainError(ErrorCode.STATE_CONFLICT, "Claim is closed", 409)
     data = await file.read(get_max() + 1)
     name = (file.filename or "upload").replace("\\", "/").split("/")[-1][:180]
+    add_document(db, c, user, doc_type, name, data, file.content_type or "")
+    db.commit()
+    return claim_360(db, c, user)
+
+
+def add_document(db: Session, c: Claim, user: User, doc_type: str, name: str, data: bytes, content_type: str = "") -> Document:
+    """Stores a file, reads it (rules first, then the document-reading agent for what the rules could not), audits it and, if
+    the claim was waiting on the customer, re-runs the pipeline."""
     sha, rel = documents.store(c.id, name, data)
     fields, status, conf = documents.extract(name, data)
-    doc = Document(claim_id=c.id, doc_type=doc_type, filename=name, content_type=file.content_type or "", size_bytes=len(data),
+    agent: dict | None = None
+    key = documents.VERIFY_KEYS.get(doc_type)
+    if status == "unread" or (key and key not in fields):  # nothing read, or the field that proves the document is missing
+        try:
+            agent = doc_reader.read_unreadable(doc_type, name, data)
+        except Exception:  # noqa: BLE001 - reading is best effort; an upload must never fail because a model did
+            log.exception("document-reading agent failed")
+        if agent and agent["fields"] and (status == "unread" or (key and key in agent["fields"])):
+            fields = {**agent["fields"], **fields} if status == "extracted" else agent["fields"]  # rule-based values win
+            status, conf = agent["status"], agent["confidence"]
+    doc = Document(claim_id=c.id, doc_type=doc_type, filename=name, content_type=content_type, size_bytes=len(data),
                    sha256=sha, storage_path=rel, content=data, extracted=fields, extraction_status=status, confidence=conf, uploaded_by=user.id)
     db.add(doc)
     audit.record(db, actor=user.id, action="document.uploaded", claim_id=c.id,
                  payload={"doc_type": doc_type, "filename": name, "sha256": sha, "extraction": status})
+    if agent:
+        audit.record(db, actor="agent:document_reader", action="document.agent_read", claim_id=c.id,
+                     payload={"filename": name, "status": status, "fields": sorted(fields), "rejected": agent["rejected"],
+                              "provider": agent["meta"].get("provider"), "model": agent["meta"].get("model"),
+                              "fallback": agent["meta"].get("fallback", False)})
     if c.status == "CLARIFICATION_REQUESTED":  # new evidence recalculates the claim
         orchestrator.process_claim(db, c, user.id)
+    return doc
+
+
+@router.post("/{claim_id}/info-response", status_code=201)
+def info_response(claim_id: str, body: InfoResponseIn, user: User = Depends(require_roles(Role.POLICYHOLDER)), db: Session = Depends(get_db)):
+    """The customer's written answer to an information request. Stored as evidence and the claim is re-assessed."""
+    c = get_claim(db, claim_id, user)
+    if c.status != "CLARIFICATION_REQUESTED":
+        raise DomainError(ErrorCode.STATE_CONFLICT, "We are not waiting for information on this claim", 409)
+    n = len(db.execute(select(Document.id).where(Document.claim_id == c.id, Document.doc_type == "other")).all()) + 1
+    add_document(db, c, user, "other", f"customer-response-{n}.txt", body.answer.strip().encode(), "text/plain")
     db.commit()
     return claim_360(db, c, user)
 

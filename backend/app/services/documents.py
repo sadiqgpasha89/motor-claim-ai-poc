@@ -43,11 +43,18 @@ _KEYS = {
 VERIFY_KEYS = {"rc": "registration", "driving_licence": "valid_until", "fir": "fir_number"}
 
 
-def verification_gap(doc_type: str, extracted: dict, status: str) -> str | None:
-    """Why this single document cannot be trusted without a person, or None if its key field was read."""
+def verification_gap(doc_type: str, extracted: dict, status: str, expected_reg: str | None = None) -> str | None:
+    """Why this single document cannot be trusted without a person, or None if its key field was read.
+
+    A read by the AI agent ('agent_read') is only enough for an RC, and only when the registration it found, without being
+    told the expected value, equals the one on the policy. Everything else the agent read still needs a person."""
     key = VERIFY_KEYS.get(doc_type)
     if key is None:
         return None
+    if status == "agent_read":
+        if doc_type == "rc" and expected_reg and normalise_reg((extracted or {}).get("registration", "")) == expected_reg:
+            return None
+        return "was read by the AI agent and needs a person to confirm"
     if status != "extracted":
         return "could not be read automatically"
     if not (extracted or {}).get(key):
@@ -144,18 +151,23 @@ def mask(value: str) -> str:
     return "•" * max(len(value) - 4, 0) + value[-4:] if value else value
 
 
-def extract(filename: str, data: bytes) -> tuple[dict, str, Decimal]:
+def text_of(filename: str, data: bytes) -> str:
+    """Plain text of a .txt or text-based .pdf upload; empty for images and unreadable files."""
     ext = Path(filename).suffix.lower()
-    text = ""
     if ext == ".txt":
-        text = data.decode("utf-8", errors="ignore")
-    elif ext == ".pdf":
+        return data.decode("utf-8", errors="ignore")
+    if ext == ".pdf":
         try:
             from pypdf import PdfReader
 
-            text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(data)).pages)
+            return "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(data)).pages)
         except Exception:  # noqa: BLE001 - corrupt PDF: treat as unreadable, never crash intake
-            text = ""
+            return ""
+    return ""
+
+
+def extract(filename: str, data: bytes) -> tuple[dict, str, Decimal]:
+    text = text_of(filename, data)
     if text.strip():
         fields = _parse_text(text)
         if fields:

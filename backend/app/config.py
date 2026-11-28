@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-5-5"
 
+    # Agentic layer: reasoning and document reading. With llm_provider="stub" it runs the offline heuristic provider, so no
+    # data leaves the process. With "anthropic" it calls the model, still behind the same deterministic guardrails.
+    agentic_enabled: bool = True
+    agentic_timeout_s: float = 20.0
+
     login_rate_limit_per_minute: int = 10
 
     @property

@@ -209,6 +209,30 @@ class AgentRun(Base):
     started_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
+class AgentAction(Base):
+    """A next step proposed by an AI agent. It is only ever one of a small allow-list of tools and has passed (or failed)
+    the deterministic action gate; consequential ones wait here for a person to accept or dismiss them."""
+
+    __tablename__ = "agent_actions"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
+    run_no: Mapped[int] = mapped_column(Integer, default=1)
+    agent: Mapped[str] = mapped_column(String(40))
+    action: Mapped[str] = mapped_column(String(40))
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    fingerprint: Mapped[str] = mapped_column(String(64), default="")
+    autonomy: Mapped[str] = mapped_column(String(12), default="recommend")  # recommend | auto
+    status: Mapped[str] = mapped_column(String(20), default="proposed", index=True)  # proposed | executed | dismissed | blocked | superseded
+    gate: Mapped[list] = mapped_column(JSON, default=list)
+    provider: Mapped[str] = mapped_column(String(60), default="")
+    decided_by: Mapped[str] = mapped_column(String(48), default="")
+    decision_notes: Mapped[str] = mapped_column(Text, default="")
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
 class Settlement(Base):
     __tablename__ = "settlements"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
