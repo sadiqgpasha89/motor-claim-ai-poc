@@ -59,14 +59,22 @@ def normalise_url(url: str) -> str:
     """Accepts the URLs hosting dashboards hand out (postgres://, postgresql://) and selects the psycopg 3 driver."""
     for old in ("postgres://", "postgresql://"):
         if url.startswith(old):
-            return "postgresql+psycopg://" + url[len(old):]
+            url = "postgresql+psycopg://" + url[len(old):]
+            break
+    if url.startswith("postgresql") and "?" in url:
+        # Marketplace pooler URLs carry provider-only params (e.g. supa=...) that libpq rejects.
+        from urllib.parse import parse_qsl, urlencode
+
+        base, query = url.split("?", 1)
+        kept = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k != "supa"]
+        url = base + ("?" + urlencode(kept) if kept else "")
     return url
 
 
 def init_engine(url: str | None = None) -> Engine:
     global _engine, _SessionLocal
     settings = get_settings()
-    url = normalise_url(url or settings.database_url)
+    url = normalise_url(url or settings.effective_database_url)
     kwargs: dict = {"future": True, "pool_pre_ping": True}
     if url.startswith("postgresql"):
         # prepare_threshold=None: poolers in transaction mode (Supabase, pgbouncer) cannot keep prepared statements.
