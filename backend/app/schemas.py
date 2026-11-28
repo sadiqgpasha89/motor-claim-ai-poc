@@ -20,6 +20,10 @@ class DamagedComponent(BaseModel):
     severity: Severity
 
 
+class InfoResponseIn(BaseModel):
+    answer: str = Field(min_length=3, max_length=2000)
+
+
 class ClaimIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 

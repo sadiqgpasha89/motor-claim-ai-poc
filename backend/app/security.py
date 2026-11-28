@@ -138,6 +138,25 @@ def detect_prompt_injection(text: str) -> list[str]:
     return sorted({m.group(0).lower() for m in _INJECTION_RE.finditer(text or "")})
 
 
+def neutralise_injection(text: str) -> str:
+    """Strips instruction-like phrases before untrusted text is shown to a model."""
+    return _INJECTION_RE.sub("[removed]", text or "")
+
+
+_PII_PATTERNS = [
+    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[email]"),
+    (re.compile(r"(?<![\w-])\+\d[\d\s-]{8,}\d(?![\w-])"), "[number]"),  # international form
+    (re.compile(r"(?<![\w-])(?:0|91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?![\w-])"), "[number]"),  # Indian mobile, not dates or claim numbers
+]
+
+
+def redact_pii(text: str) -> str:
+    """Masks e-mail addresses and phone-like digit runs in free text sent to an external model."""
+    for pat, repl in _PII_PATTERNS:
+        text = pat.sub(repl, text or "")
+    return text
+
+
 def mask_identifier(value: str, keep: int = 4) -> str:
     if not value:
         return value

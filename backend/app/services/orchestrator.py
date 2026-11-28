@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..errors import DomainError, ErrorCode
 from ..models import (
+    AgentAction,
     Approval,
     Claim,
     Estimate,
@@ -44,6 +45,8 @@ from .calculator import q
 from .state_machine import TERMINAL, validate_transition
 
 SYSTEM_AGENT = "system:orchestrator"
+# States in which a person is working the claim and the evidence-reasoning agent may advise. Leaving them voids open suggestions.
+AGENT_REVIEW_STATES = {"HUMAN_REVIEW", "SURVEY_REQUIRED", "INVESTIGATION_REQUIRED", "SETTLEMENT_PENDING_APPROVAL"}
 DOC_LABELS = {"rc": "Registration Certificate", "driving_licence": "Driving licence", "damage_photo": "Photos of the damage", "fir": "FIR copy"}
 FRAUD_WATCH = Decimal("0.30")
 
@@ -58,6 +61,9 @@ def transition(db: Session, claim: Claim, target: str, actor: str, reason: str =
         claim.closed_at = datetime.now(UTC)
     audit.record(db, actor=actor, action="claim.transition", claim_id=claim.id,
                  payload={"from": old, "to": target, "reason": reason})
+    if target not in AGENT_REVIEW_STATES:
+        for a in db.execute(select(AgentAction).where(AgentAction.claim_id == claim.id, AgentAction.status == "proposed")).scalars():
+            a.status = "superseded"
 
 
 def ensure_task(db: Session, claim: Claim, kind: str, role: str, reason: str, days: int | None = None) -> Task:
@@ -74,6 +80,13 @@ def ensure_task(db: Session, claim: Claim, kind: str, role: str, reason: str, da
     audit.record(db, actor=SYSTEM_AGENT, action="task.created", claim_id=claim.id,
                  payload={"task_id": task.id, "kind": kind, "role": role, "reason": reason})
     return task
+
+
+def _agentic_review(db: Session, claim: Claim, actor: str) -> None:
+    """Hands the claim to the evidence-reasoning agent. Advisory only: it can annotate a task and propose steps, nothing more."""
+    from .agentic.reasoner import agentic_review
+
+    agentic_review(db, claim, actor)
 
 
 def refresh_summary(db: Session, claim: Claim) -> None:
@@ -127,6 +140,7 @@ def process_claim(db: Session, claim: Claim, actor: str) -> Claim:
     claim_triage(ctx)
     transition(db, claim, "TRIAGE", actor, f"{claim.risk_tier} risk")
     _route(ctx)
+    _agentic_review(db, claim, actor)
     refresh_summary(db, claim)
     return claim
 
@@ -219,6 +233,13 @@ _TASK_ROLES = {
 
 
 def resolve_task(db: Session, task: Task, user: User, outcome: str, notes: str, payload: dict | None = None) -> Claim:
+    claim = _resolve_task(db, task, user, outcome, notes, payload)
+    if task.kind != "sla_escalation":
+        _agentic_review(db, claim, user.id)
+    return claim
+
+
+def _resolve_task(db: Session, task: Task, user: User, outcome: str, notes: str, payload: dict | None = None) -> Claim:
     claim = db.get(Claim, task.claim_id)
     assert claim is not None
     payload = payload or {}

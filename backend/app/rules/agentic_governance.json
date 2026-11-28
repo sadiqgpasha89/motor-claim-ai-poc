@@ -1,0 +1,54 @@
+{
+  "rule_id": "IN-AGENTIC-GOVERNANCE-2026",
+  "version": "1.0.0",
+  "jurisdiction": "IN",
+  "title": "Agentic AI Governance: what an AI agent may read, propose and do",
+  "source_reference": "Insurer AI Governance Standard (Synthetic V1)",
+  "owner": "Chief Claims Officer & Model Risk Committee",
+  "effective_from": "2026-01-01T00:00:00Z",
+  "effective_to": null,
+  "status": "published",
+  "disclaimer": "Reference configuration for synthetic/demo use. Model-risk and compliance sign-off required prior to production go-live.",
+  "principle": "Deterministic control, agentic reasoning, human accountability. An agent proposes from an allow-list; policy code decides whether a proposal may run; a person is accountable for anything consequential.",
+  "controls": {
+    "max_text_chars_to_model": 6000,
+    "max_actions_per_review": 3,
+    "max_agent_clarification_rounds": 1,
+    "agent_read_max_confidence": "0.85",
+    "agent_read_min_confidence": "0.55",
+    "image_read_enabled": true,
+    "max_image_bytes": 3145728
+  },
+  "reserved_for_humans_and_code": [
+    "approve_settlement",
+    "reject_claim",
+    "decline_claim",
+    "release_payment",
+    "adjust_amount",
+    "override_coverage",
+    "change_fraud_score",
+    "close_claim",
+    "delete_evidence",
+    "change_authority_limits"
+  ],
+  "actions": {
+    "request_information": {
+      "autonomy": "recommend",
+      "allowed_states": ["HUMAN_REVIEW", "SURVEY_REQUIRED", "INVESTIGATION_REQUIRED"],
+      "decider_roles": ["claims_handler", "claims_manager"],
+      "customer_facing": true
+    },
+    "annotate_task": {
+      "autonomy": "auto",
+      "allowed_states": ["HUMAN_REVIEW", "SURVEY_REQUIRED", "INVESTIGATION_REQUIRED"],
+      "decider_roles": ["claims_handler", "claims_manager"],
+      "customer_facing": false
+    },
+    "route_to_siu": {
+      "autonomy": "recommend",
+      "allowed_states": ["HUMAN_REVIEW", "SURVEY_REQUIRED", "INVESTIGATION_REQUIRED"],
+      "decider_roles": ["claims_handler", "claims_manager"],
+      "customer_facing": false
+    }
+  }
+}

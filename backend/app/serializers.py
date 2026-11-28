@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import (
+    AgentAction,
     AgentRun,
     Approval,
     AuditEvent,
@@ -174,7 +175,7 @@ def claim_360(db: Session, c: Claim, user: User) -> dict[str, Any]:
         "tasks": [
             {"id": t.id, "kind": t.kind, "assigned_role": t.assigned_role, "reason": t.reason, "status": t.status,
              "outcome": t.outcome, "notes": t.notes, "due_at": iso(t.due_at), "created_at": iso(t.created_at),
-             "resolved_at": iso(t.resolved_at)}
+             "resolved_at": iso(t.resolved_at), "agent_focus": (t.payload or {}).get("agent_focus") if internal else None}
             for t in tasks if internal or (customer and t.kind == "document_chase")
         ],
         "actions": available_actions(user, c, sets, tasks, pays),
@@ -183,7 +184,16 @@ def claim_360(db: Session, c: Claim, user: User) -> dict[str, Any]:
         fraud = list(db.execute(select(FraudIndicator).where(FraudIndicator.claim_id == c.id)).scalars())
         runs = list(db.execute(select(AgentRun).where(AgentRun.claim_id == c.id).order_by(AgentRun.run_no, AgentRun.started_at)).scalars())
         events = list(db.execute(select(AuditEvent).where(AuditEvent.claim_id == c.id).order_by(AuditEvent.seq)).scalars())
+        acts = list(db.execute(select(AgentAction).where(AgentAction.claim_id == c.id).order_by(AgentAction.created_at.desc())).scalars())
+        reasoning = next((r for r in reversed(runs) if r.agent == "evidence_reasoner" and r.status != "error"), None)
         out.update({
+            "agent_reasoning": ({**reasoning.output, "run_no": reasoning.run_no, "started_at": iso(reasoning.started_at)} if reasoning else None),
+            "agent_actions": [
+                {"id": a.id, "run_no": a.run_no, "action": a.action, "params": a.params, "rationale": a.rationale, "status": a.status,
+                 "autonomy": a.autonomy, "gate": a.gate, "provider": a.provider, "decided_by": a.decided_by,
+                 "decision_notes": a.decision_notes, "result": a.result, "created_at": iso(a.created_at), "decided_at": iso(a.decided_at)}
+                for a in acts if a.status != "superseded"
+            ],
             "risk_tier": c.risk_tier, "path_code": c.path_code, "risk_reasons": c.risk_reasons,
             "fraud_score": str(c.fraud_score), "coverage": c.coverage,
             "fraud_indicators": [

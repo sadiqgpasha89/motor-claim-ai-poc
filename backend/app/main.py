@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select, text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .api import auth_ref, claims, insights, workflow
+from .api import agentic, auth_ref, claims, insights, workflow
 from .config import get_settings
 from .db import create_all, get_engine, session_factory
 from .errors import DomainError, domain_error_handler
@@ -114,6 +114,7 @@ def create_app() -> FastAPI:
     app.include_router(claims.router, prefix=api)
     app.include_router(claims.queue, prefix=api)
     app.include_router(workflow.router, prefix=api)
+    app.include_router(agentic.router, prefix=api)
     app.include_router(insights.router, prefix=api)
 
     @app.get("/health", tags=["ops"])

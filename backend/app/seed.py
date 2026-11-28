@@ -53,6 +53,15 @@ def _deterministic_ids():
 
 
 def seed(db: Session) -> None:
+    """Replays the synthetic dataset with the offline provider pinned, so a cold start never calls a model."""
+    from .services.agentic import runtime
+    from .services.agentic.providers import HEURISTIC
+
+    with runtime.using(HEURISTIC):
+        _seed(db)
+
+
+def _seed(db: Session) -> None:
     pw = hash_password(get_settings().demo_password)
     g_net = Garage(name="AutoCare Whitefield", city="Bengaluru", network=True)
     g_ev = Garage(name="VoltWorks EV Centre", city="Bengaluru", network=True, ev_certified=True)

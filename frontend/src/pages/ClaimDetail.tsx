@@ -25,7 +25,8 @@ export default function ClaimDetail() {
       qc.setQueryData(["claim", id], data);
       void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "claim" });
       const p = v.path;
-      toast(p.endsWith("/process") ? "Agent review finished" : p.includes("/documents") ? "Document added" : p.includes("/estimates") ? "Estimate submitted and checked"
+      toast(p.endsWith("/agent/review") ? "AI review refreshed" : p.includes("/agent-actions") ? (v.json as J)?.decision === "accept" ? "Suggestion accepted and carried out" : "Suggestion dismissed"
+        : p.endsWith("/info-response") ? "Thanks, your answer has been sent" : p.endsWith("/process") ? "Agent review finished" : p.includes("/documents") ? "Document added" : p.includes("/estimates") ? "Estimate submitted and checked"
         : p.includes("/decision") ? "Decision recorded" : p.includes("/adjust") ? "Amount adjusted" : p.includes("/payments") ? "Payment released"
         : p.includes("/reconcile") ? "Bank credit confirmed, claim closed" : p.includes("/resolve") ? "Task completed" : "Saved");
     },
@@ -62,7 +63,7 @@ export default function ClaimDetail() {
                 className={`px-3 py-2 text-sm font-semibold whitespace-nowrap border-b-2 -mb-px ${tab === k ? "border-brand text-brand" : "border-transparent text-mute hover:text-ink"}`}>{l}</button>
             ))}
           </div>
-          {tab === "overview" && <Overview c={c} internal={internal} />}
+          {tab === "overview" && <Overview c={c} internal={internal} run={(x) => run.mutate(x)} busy={run.isPending} role={user!.role} />}
           {tab === "assessment" && <Assessment c={c} internal={internal} />}
           {tab === "settlement" && <Settlement c={c} internal={internal} />}
           {tab === "agents" && <Agents c={c} />}
@@ -77,9 +78,10 @@ export default function ClaimDetail() {
 }
 
 /* ───────────── Overview ───────────── */
-function Overview({ c, internal }: { c: J; internal: boolean }) {
+function Overview({ c, internal, run, busy, role }: { c: J; internal: boolean; run: Run; busy: boolean; role: string }) {
   return (
     <div className="space-y-5">
+      {internal && <AgentPanel c={c} run={run} busy={busy} role={role} />}
       <Panel title="The claim">
         <dl className="p-4 grid sm:grid-cols-2 gap-x-8">
           <KV k="Incident">{when(c.incident_at)}</KV><KV k="Reported">{when(c.reported_at)}</KV>
@@ -272,7 +274,8 @@ function Actions({ c, run, busy, role }: { c: J; run: Run; busy: boolean; role: 
   const none = !a.can_process && !a.can_upload_documents && !myTasks.length && !pending && !a.can_release_payment && !a.can_reconcile_payment && !a.can_submit_estimate;
   return (
     <>
-      {role === "policyholder" && chase.length > 0 && <Box title="We need more from you">{chase.map((t: J) => <p key={t.id}>{t.reason}</p>)}</Box>}
+      {role === "policyholder" && chase.length > 0 && <Box title="We need more from you">{chase.map((t: J) => <p key={t.id}>{t.reason}</p>)}
+        {c.status === "CLARIFICATION_REQUESTED" && <InfoReply c={c} run={run} busy={busy} />}</Box>}
       {a.can_upload_documents && <Upload c={c} run={run} busy={busy} />}
       {a.can_submit_estimate && <EstimateForm c={c} run={run} busy={busy} />}
       {myTasks.map((t: J) => <TaskForm key={t.id} t={t} c={c} run={run} busy={busy} />)}
@@ -312,6 +315,10 @@ function TaskForm({ t, c, run, busy }: { t: J; c: J; run: Run; busy: boolean }) 
   return (
     <Box title={words(t.kind)}>
       <p className="text-sm">{t.reason}</p>
+      {t.agent_focus?.points?.length > 0 && (
+        <div className="rounded border border-line bg-surface p-2.5 text-sm"><b className="font-semibold">AI suggests checking</b>
+          <ul className="list-disc pl-5 mt-1">{t.agent_focus.points.map((x: string) => <li key={x}>{x}</li>)}</ul>
+          <p className="text-xs text-mute mt-1">Advice only. You decide.</p></div>)}
       {t.kind === "survey" && c.damaged_components.length > 0 && (
         <fieldset className="space-y-1.5"><legend className="label">Correct a severity if the inspection differs</legend>
           {c.damaged_components.map((d: J) => (
@@ -371,5 +378,78 @@ function EstimateForm({ c, run, busy }: { c: J; run: Run; busy: boolean }) {
       <div><label className="label" htmlFor="cons">Consumables</label><input id="cons" inputMode="decimal" className="field" value={v["consumables|consumable"] ?? ""} onChange={(e) => set("consumables|consumable", e.target.value)} /></div>
       <button className="btn-primary w-full" disabled={busy || lines.length === 0} onClick={() => run({ path: `/claims/${c.id}/estimates`, json: { lines } })}>Submit estimate</button>
     </Box>
+  );
+}
+
+/* ───────────── AI review: what the agent noticed, and what it suggests ───────────── */
+const AGENT_STATES = ["HUMAN_REVIEW", "SURVEY_REQUIRED", "INVESTIGATION_REQUIRED"];
+const TOOL_LABEL: Record<string, string> = { request_information: "Ask the customer for more information", annotate_task: "Point the reviewer at specific checks", route_to_siu: "Refer to the investigations team" };
+const STATE_TONE: Record<string, string> = { proposed: "info", executed: "ok", dismissed: "mute", blocked: "bad" };
+const STATE_TEXT: Record<string, string> = { proposed: "Waiting for you", executed: "Done", dismissed: "Dismissed", blocked: "Blocked by the rules" };
+
+function AgentPanel({ c, run, busy, role }: { c: J; run: Run; busy: boolean; role: string }) {
+  const r = c.agent_reasoning;
+  const acts: J[] = c.agent_actions ?? [];
+  const canAct = ["claims_handler", "claims_manager", "admin"].includes(role);
+  if (!r && acts.length === 0 && !(canAct && AGENT_STATES.includes(c.status))) return null;
+  return (
+    <Panel title="AI review" action={<div className="flex items-center gap-2 flex-wrap">
+      {r && <Chip tone={r.fallback ? "warn" : "mute"} title={r.error || undefined}>{r.fallback ? "Offline fallback" : r.provider === "offline-heuristic" ? "Offline rules" : "AI model"} · {r.model}</Chip>}
+      {canAct && AGENT_STATES.includes(c.status) && <button className="btn-ghost !py-1" disabled={busy} onClick={() => run({ path: `/claims/${c.id}/agent/review` })}>Run again</button>}</div>}>
+      <div className="p-4 space-y-4">
+        {r ? (<>
+          <p className="font-medium">{r.summary}</p>
+          {r.explanation && <p className="text-[15px]">{r.explanation}</p>}
+          {r.inconsistencies?.length > 0 && <div><h4 className="label">Things that do not line up</h4>
+            <ul className="space-y-1.5">{r.inconsistencies.map((i: J, n: number) => <li key={`${i.code}-${n}`} className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#D98E04] shrink-0" aria-hidden /><span>{i.text}</span></li>)}</ul></div>}
+          {r.missing_information?.length > 0 && <div><h4 className="label">Still missing</h4>
+            <ul className="space-y-1.5">{r.missing_information.map((m: J, n: number) => <li key={n} className="flex gap-2"><Chip tone={m.audience === "customer" ? "info" : "mute"}>{m.audience === "customer" ? "Ask customer" : "Internal"}</Chip><span>{m.text}</span></li>)}</ul></div>}
+          {r.inconsistencies?.length === 0 && r.missing_information?.length === 0 && <p className="text-mute text-sm">Nothing inconsistent or missing was found.</p>}
+        </>) : <p className="text-mute text-sm">No AI review has been run on this claim yet.</p>}
+
+        {acts.length > 0 && <div><h4 className="label">Suggested next steps</h4>
+          <ul className="space-y-3">{acts.map((a) => <ActionRow key={a.id} a={a} c={c} run={run} busy={busy} canAct={canAct} />)}</ul></div>}
+        <p className="text-xs text-mute border-t border-line pt-3">The AI can read, compare and suggest. It cannot approve, reject, pay, change an amount or override cover. Those stay with people and fixed rules.</p>
+      </div>
+    </Panel>
+  );
+}
+
+function ActionRow({ a, c, run, busy, canAct }: { a: J; c: J; run: Run; busy: boolean; canAct: boolean }) {
+  const [notes, setNotes] = useState("");
+  const [open, setOpen] = useState(false);
+  const detail: string[] = a.action === "request_information" ? [...(a.params.questions ?? []), ...(a.params.documents ?? []).map((d: string) => docLabel(d))]
+    : a.action === "annotate_task" ? a.params.focus_points ?? [] : a.action === "route_to_siu" ? [a.params.reason] : [JSON.stringify(a.params)];
+  const failed = (a.gate ?? []).filter((g: J) => !g.ok);
+  const decide = (decision: "accept" | "dismiss") => run({ path: `/claims/${c.id}/agent-actions/${a.id}/decision`, json: { decision, notes } });
+  return (
+    <li className="rounded border border-line p-3 space-y-2">
+      <div className="flex items-center gap-2 flex-wrap"><b>{TOOL_LABEL[a.action] ?? words(a.action)}</b><Chip tone={STATE_TONE[a.status] ?? "mute"}>{STATE_TEXT[a.status] ?? a.status}</Chip>
+        {a.autonomy === "auto" && <Chip tone="mute" title="Advice-only step the system may run by itself">Automatic</Chip>}</div>
+      <ul className="list-disc pl-5 text-sm">{detail.map((d) => <li key={d}>{d}</li>)}</ul>
+      {a.rationale && <p className="text-sm text-mute">Why: {a.rationale}</p>}
+      {failed.length > 0 && <p className="text-sm text-bad">Not allowed: {failed.map((g: J) => g.text).join("; ")}</p>}
+      {a.decision_notes && <p className="text-sm text-mute">Decision note: {a.decision_notes}</p>}
+      {a.status === "proposed" && canAct && (<>
+        {open && <div><label className="label" htmlFor={`dn-${a.id}`}>Reason for dismissing (10+ characters)</label><textarea id={`dn-${a.id}`} rows={2} className="field" value={notes} onChange={(e) => setNotes(e.target.value)} /></div>}
+        <div className="flex gap-2">
+          <button className="btn-primary" disabled={busy} onClick={() => decide("accept")}>Accept and do it</button>
+          {open ? <button className="btn-ghost" disabled={busy || notes.trim().length < 10} onClick={() => decide("dismiss")}>Confirm dismiss</button>
+            : <button className="btn-ghost" disabled={busy} onClick={() => setOpen(true)}>Dismiss</button>}
+        </div></>)}
+      <details className="text-xs text-mute"><summary className="cursor-pointer">Rule checks ({(a.gate ?? []).filter((g: J) => g.ok).length}/{(a.gate ?? []).length} passed)</summary>
+        <ul className="mt-1 space-y-0.5">{(a.gate ?? []).map((g: J) => <li key={g.code}>{g.ok ? "✓" : "✗"} {g.text}</li>)}</ul></details>
+    </li>
+  );
+}
+
+function InfoReply({ c, run, busy }: { c: J; run: Run; busy: boolean }) {
+  const [answer, setAnswer] = useState("");
+  return (
+    <div className="space-y-2 border-t border-line pt-3">
+      <label className="label" htmlFor="ir">Your reply</label>
+      <textarea id="ir" rows={3} className="field" value={answer} maxLength={2000} onChange={(e) => setAnswer(e.target.value)} placeholder="Type your answer here. You can also add a document below." />
+      <button className="btn-primary w-full" disabled={busy || answer.trim().length < 3} onClick={() => { run({ path: `/claims/${c.id}/info-response`, json: { answer } }); setAnswer(""); }}>Send reply</button>
+    </div>
   );
 }

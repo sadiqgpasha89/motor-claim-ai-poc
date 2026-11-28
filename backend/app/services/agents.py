@@ -69,7 +69,7 @@ def traced(ctx: Ctx, agent: str, tools: list[str], *, model: str = "deterministi
                 summary=holder["summary"],
                 output=_jsonable(holder["output"]),
                 tools=tools,
-                model=model,
+                model=holder.get("model") or model,
                 latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
                 human_intervention=holder["human"],
             )
@@ -102,14 +102,16 @@ def compute_doc_findings(db: Session, claim: Claim) -> list[dict[str, Any]]:
         if reg and reg != want_reg:
             findings.append(
                 {"code": "DOC-REG-MISMATCH", "severity": "high", "document": d.filename,
-                 "text": f"Registration on {d.doc_type} ({reg}) does not match the insured vehicle ({want_reg})"}
+                 "text": f"Registration on {d.doc_type} ({reg}) does not match the insured vehicle ({want_reg})"
+                         + (" (read by the AI agent)" if d.extraction_status == "agent_read" else "")}
             )
         if d.doc_type == "driving_licence" and d.extracted.get("valid_until"):
             try:
                 if datetime.fromisoformat(d.extracted["valid_until"]).date() < _aware(claim.incident_at).date():
                     findings.append(
                         {"code": "DOC-LICENCE-EXPIRED", "severity": "high", "document": d.filename,
-                         "text": f"Driving licence expired on {d.extracted['valid_until']}, before the incident"}
+                         "text": f"Driving licence expired on {d.extracted['valid_until']}, before the incident"
+                                 + (" (read by the AI agent)" if d.extraction_status == "agent_read" else "")}
                     )
             except ValueError:
                 pass
@@ -122,11 +124,12 @@ def unverified_documents(db: Session, claim: Claim) -> list[dict[str, str]]:
     Images and scans count as received but never as read until a real OCR provider is plugged in, so they cannot support
     straight-through processing."""
     by_type: dict[str, list[Document]] = {}
+    want_reg = normalise_reg(claim.policy.vehicle_reg)
     for d in db.execute(select(Document).where(Document.claim_id == claim.id)).scalars():
         by_type.setdefault(d.doc_type, []).append(d)
     out: list[dict[str, str]] = []
     for dtype, docs in sorted(by_type.items()):
-        gaps = [verification_gap(dtype, d.extracted or {}, d.extraction_status) for d in docs]
+        gaps = [verification_gap(dtype, d.extracted or {}, d.extraction_status, expected_reg=want_reg) for d in docs]
         if gaps and all(g is not None for g in gaps):
             out.append({"doc_type": dtype, "reason": gaps[0] or ""})
     return out

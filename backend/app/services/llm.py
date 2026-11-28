@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from ..config import get_settings
+from .agentic.guardrails import numbers_grounded
 
 log = logging.getLogger("motorclaim.llm")
 
@@ -42,7 +43,10 @@ def adjuster_brief(facts: dict[str, Any]) -> tuple[str, str]:
                 ),
                 messages=[{"role": "user", "content": str(facts)}],
             )
-            return "".join(b.text for b in msg.content if getattr(b, "text", None)).strip(), s.anthropic_model
+            text = "".join(b.text for b in msg.content if getattr(b, "text", None)).strip()
+            if text and numbers_grounded(text, facts):  # a figure the facts do not contain means the brief is discarded
+                return text, s.anthropic_model
+            log.warning("LLM brief contained a number not in the facts; using deterministic fallback")
         except Exception as exc:  # noqa: BLE001
             log.warning("LLM brief failed, using deterministic fallback: %s", exc)
     return _stub_brief(facts), "deterministic-template-v1"
