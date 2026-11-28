@@ -132,3 +132,19 @@ def test_database_urls_use_the_psycopg_driver():
     assert normalise_url("postgres://u:p@h:6543/db") == "postgresql+psycopg://u:p@h:6543/db"
     assert normalise_url("postgresql://u:p@h/db") == "postgresql+psycopg://u:p@h/db"
     assert normalise_url("sqlite:///x.db") == "sqlite:///x.db"
+
+
+def test_provider_only_query_params_are_stripped():
+    from app.db import normalise_url
+
+    url = "postgres://u:p@h:6543/postgres?sslmode=require&supa=base-pooler.x"
+    assert normalise_url(url) == "postgresql+psycopg://u:p@h:6543/postgres?sslmode=require"
+    assert normalise_url("postgres://u:p@h/db?supa=x") == "postgresql+psycopg://u:p@h/db"
+
+
+def test_postgres_url_wins_over_default_sqlite():
+    from app.config import Settings
+
+    assert Settings(postgres_url="postgres://x", database_url="sqlite:///a.db").effective_database_url == "postgres://x"
+    assert Settings(postgres_url="postgres://x", database_url="postgresql://y").effective_database_url == "postgresql://y"
+    assert Settings(database_url="sqlite:///a.db").effective_database_url == "sqlite:///a.db"

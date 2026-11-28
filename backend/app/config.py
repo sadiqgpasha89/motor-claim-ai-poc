@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     app_name: str = "MotorClaim AI POC"
     environment: str = "development"  # development | test | production
     database_url: str = f"sqlite:///{BASE_DIR / 'data' / 'motorclaim.db'}"
+    postgres_url: str = ""  # hosting-provided Postgres URL (Vercel/Supabase); used when DATABASE_URL is sqlite
     db_schema: str = ""  # Postgres only: keep every table in this schema (e.g. "motorclaim") so shared databases stay untouched
     upload_dir: str = str(BASE_DIR / "data" / "uploads")
     max_upload_bytes: int = 5 * 1024 * 1024
@@ -33,6 +34,12 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-sonnet-5-5"
 
     login_rate_limit_per_minute: int = 10
+
+    @property
+    def effective_database_url(self) -> str:
+        if self.postgres_url and self.database_url.startswith("sqlite"):
+            return self.postgres_url
+        return self.database_url
 
     def assert_safe_for_production(self) -> None:
         if self.environment == "production":
