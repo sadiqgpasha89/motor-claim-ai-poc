@@ -37,3 +37,7 @@ Demo logins, all with password `Demo@1234`: `policyholder@demo.in`, `handler@dem
 ## Limits of this POC
 
 Image and scanned-document OCR and vision are stubbed (images are flagged "needs a person to verify"); text and PDF are read for real. The LLM provider defaults to `none`. The login rate limiter is in-process. SQLite is the default store. Bank, SMS and WhatsApp integrations are simulated.
+
+## Deploy on Vercel
+
+`vercel.json` builds the React app as static files and runs the FastAPI backend as a Python function (`api/index.py`). Set these environment variables: `ENVIRONMENT=demo`, `JWT_SECRET` (32+ random characters), `SEED_DEMO_DATA=true`, `DATABASE_URL=sqlite:////tmp/claims.db`, `UPLOAD_DIR=/tmp/uploads`. Serverless storage is ephemeral: demo data is re-seeded on each cold start and changes are not kept. Use Docker with a volume, or a hosted Postgres, for anything persistent.
