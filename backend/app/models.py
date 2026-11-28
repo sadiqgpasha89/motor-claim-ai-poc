@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base, Money, UTCDateTime
@@ -113,6 +113,7 @@ class Document(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     storage_path: Mapped[str] = mapped_column(String(300), default="")
+    content: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)  # file bytes live in the database
     extracted: Mapped[dict] = mapped_column(JSON, default=dict)
     extraction_status: Mapped[str] = mapped_column(String(30), default="pending")  # extracted | unread | pending
     confidence: Mapped[Decimal] = mapped_column(Money, default=Decimal("0.00"))

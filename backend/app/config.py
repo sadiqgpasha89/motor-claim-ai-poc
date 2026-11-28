@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     app_name: str = "MotorClaim AI POC"
     environment: str = "development"  # development | test | production
     database_url: str = f"sqlite:///{BASE_DIR / 'data' / 'motorclaim.db'}"
+    db_schema: str = ""  # Postgres only: keep every table in this schema (e.g. "motorclaim") so shared databases stay untouched
     upload_dir: str = str(BASE_DIR / "data" / "uploads")
     max_upload_bytes: int = 5 * 1024 * 1024
 

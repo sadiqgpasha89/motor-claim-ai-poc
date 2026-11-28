@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -120,7 +120,7 @@ async def upload_document(
     sha, rel = documents.store(c.id, name, data)
     fields, status, conf = documents.extract(name, data)
     doc = Document(claim_id=c.id, doc_type=doc_type, filename=name, content_type=file.content_type or "", size_bytes=len(data),
-                   sha256=sha, storage_path=rel, extracted=fields, extraction_status=status, confidence=conf, uploaded_by=user.id)
+                   sha256=sha, storage_path=rel, content=data, extracted=fields, extraction_status=status, confidence=conf, uploaded_by=user.id)
     db.add(doc)
     audit.record(db, actor=user.id, action="document.uploaded", claim_id=c.id,
                  payload={"doc_type": doc_type, "filename": name, "sha256": sha, "extraction": status})
@@ -146,13 +146,17 @@ def document_file(claim_id: str, doc_id: str, user: User = Depends(current_user)
     doc = db.get(Document, doc_id)
     if not doc or doc.claim_id != c.id:
         raise DomainError(ErrorCode.NOT_FOUND, "Document not found", 404)
+    audit.record(db, actor=user.id, action="document.viewed", claim_id=c.id, payload={"document_id": doc.id, "filename": doc.filename})
+    media = _MEDIA.get(Path(doc.filename).suffix.lower(), "application/octet-stream")
+    headers = {"Cache-Control": "private, max-age=300", "Content-Disposition": f'inline; filename="{doc.filename}"'}
+    if doc.content is not None:  # stored in the database: works on any serverless instance
+        db.commit()
+        return Response(content=bytes(doc.content), media_type=media, headers=headers)
     path = Path(get_settings().upload_dir) / doc.storage_path
     if not path.is_file():
         raise DomainError(ErrorCode.NOT_FOUND, "The stored file is no longer available", 404)
-    audit.record(db, actor=user.id, action="document.viewed", claim_id=c.id, payload={"document_id": doc.id, "filename": doc.filename})
     db.commit()
-    return FileResponse(path, media_type=_MEDIA.get(path.suffix.lower(), "application/octet-stream"), filename=doc.filename,
-                        content_disposition_type="inline", headers={"Cache-Control": "private, max-age=300"})
+    return FileResponse(path, media_type=media, headers=headers)
 
 
 @router.post("/{claim_id}/estimates", status_code=201)

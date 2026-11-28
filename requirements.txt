@@ -5,3 +5,4 @@ pydantic-settings>=2.3
 pyjwt>=2.8
 python-multipart>=0.0.9
 pypdf>=4.0
+psycopg[binary]>=3.2

@@ -46,4 +46,8 @@ Image and scanned-document OCR and vision are stubbed (images are flagged "needs
 
 ## Deploy on Vercel
 
-`vercel.json` builds the React app as static files and runs the FastAPI backend as a Python function (`api/index.py`). Set these environment variables: `ENVIRONMENT=demo`, `JWT_SECRET` (32+ random characters), `SEED_DEMO_DATA=true`, `DATABASE_URL=sqlite:////tmp/claims.db`, `UPLOAD_DIR=/tmp/uploads`. Serverless storage is ephemeral: demo data is re-seeded on each cold start and changes are not kept. Use Docker with a volume, or a hosted Postgres, for anything persistent.
+`vercel.json` builds the React app as static files and runs the FastAPI backend as a Python function (`api/index.py`). Set these environment variables: `ENVIRONMENT=demo`, `JWT_SECRET` (32+ random characters), `SEED_DEMO_DATA=true`, `DATABASE_URL=sqlite:////tmp/claims.db`, `UPLOAD_DIR=/tmp/uploads`. Without an external database, serverless storage is ephemeral: demo data is re-seeded on each cold start and changes are not kept.
+
+### Persistent data on Postgres (Supabase)
+
+Set `DATABASE_URL` to a Postgres URL (`postgresql://...`; use the **transaction pooler** string on Vercel) and `DB_SCHEMA=motorclaim`. Tables are created inside that schema, so a shared database is not touched. The first instance to start seeds the demo data once (guarded by an advisory lock); later starts and other instances reuse it. Evidence files and photos are stored in the database, so they open on any instance. To reset the demo, run `drop schema motorclaim cascade;` and restart. Seeded dates are relative to the first start, so SLA clocks age over time.

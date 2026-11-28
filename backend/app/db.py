@@ -55,10 +55,23 @@ _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
 
 
+def normalise_url(url: str) -> str:
+    """Accepts the URLs hosting dashboards hand out (postgres://, postgresql://) and selects the psycopg 3 driver."""
+    for old in ("postgres://", "postgresql://"):
+        if url.startswith(old):
+            return "postgresql+psycopg://" + url[len(old):]
+    return url
+
+
 def init_engine(url: str | None = None) -> Engine:
     global _engine, _SessionLocal
-    url = url or get_settings().database_url
+    settings = get_settings()
+    url = normalise_url(url or settings.database_url)
     kwargs: dict = {"future": True, "pool_pre_ping": True}
+    if url.startswith("postgresql"):
+        # prepare_threshold=None: poolers in transaction mode (Supabase, pgbouncer) cannot keep prepared statements.
+        kwargs["connect_args"] = {"prepare_threshold": None, "connect_timeout": 10}
+        kwargs.update(pool_size=2, max_overflow=3, pool_recycle=240)
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
         if ":memory:" in url or url.endswith("sqlite://"):
@@ -69,6 +82,10 @@ def init_engine(url: str | None = None) -> Engine:
             path = url.replace("sqlite:///", "", 1)
             Path(path).parent.mkdir(parents=True, exist_ok=True)
     _engine = create_engine(url, **kwargs)
+    if url.startswith("postgresql") and settings.db_schema:
+        with _engine.begin() as conn:
+            conn.exec_driver_sql(f'CREATE SCHEMA IF NOT EXISTS "{settings.db_schema}"')
+        _engine = _engine.execution_options(schema_translate_map={None: settings.db_schema})
     if url.startswith("sqlite"):
 
         @event.listens_for(_engine, "connect")
@@ -104,6 +121,11 @@ def get_db() -> Iterator[Session]:
 
 
 def create_all() -> None:
+    from sqlalchemy.exc import DBAPIError
+
     from . import models  # noqa: F401  (register tables)
 
-    Base.metadata.create_all(get_engine())
+    try:
+        Base.metadata.create_all(get_engine())
+    except DBAPIError:  # two cold starts creating tables at once: the loser retries and finds them present
+        Base.metadata.create_all(get_engine())

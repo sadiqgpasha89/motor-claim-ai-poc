@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from .config import get_settings
@@ -29,6 +29,9 @@ def _months(n: int) -> datetime:
 
 
 def seed_if_empty(db: Session) -> bool:
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        # Several serverless instances can start together against one shared database: only one may seed.
+        db.execute(text("select pg_advisory_xact_lock(7270011)"))
     if db.execute(select(func.count()).select_from(User)).scalar_one() > 0:
         return False
     with _deterministic_ids():
@@ -123,7 +126,7 @@ def seed(db: Session) -> None:
                 continue
             sha, rel = documents.store(claim.id, fname, data)
             fields, status, conf = documents.extract(fname, data)
-            db.add(Document(claim_id=claim.id, doc_type=dtype, filename=fname, size_bytes=len(data), sha256=sha, storage_path=rel,
+            db.add(Document(claim_id=claim.id, doc_type=dtype, filename=fname, size_bytes=len(data), sha256=sha, storage_path=rel, content=data,
                             extracted=fields, extraction_status=status, confidence=conf, uploaded_by=who.id))
         db.flush()
         return photo
