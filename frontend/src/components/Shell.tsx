@@ -1,11 +1,13 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { ROLE_LABEL, useAuth } from "../auth";
+import { ToastProvider } from "./Toast";
 
 type Item = { to: string; label: string; roles: string[] };
 const STAFF = ["claims_handler", "claims_manager", "finance_approver", "auditor", "admin", "fnol_executive", "siu_investigator", "surveyor"];
 const NAV: Item[] = [
   { to: "/", label: "Overview", roles: ["claims_handler", "claims_manager", "finance_approver", "auditor", "admin", "fnol_executive", "siu_investigator", "surveyor"] },
   { to: "/claims", label: "Claims", roles: [...STAFF, "policyholder", "garage"] },
+  { to: "/library", label: "Use-case library", roles: STAFF },
   { to: "/claims/new", label: "Report a claim", roles: ["policyholder", "fnol_executive", "claims_handler", "admin"] },
   { to: "/tasks", label: "My work", roles: ["claims_handler", "claims_manager", "surveyor", "siu_investigator", "admin"] },
   { to: "/approvals", label: "Approvals", roles: ["claims_handler", "claims_manager", "finance_approver", "admin"] },
@@ -40,7 +42,7 @@ export default function Shell() {
         </div>
         <button className="md:hidden px-3 text-xs underline" onClick={() => { logout(); nav("/login"); }}>Sign out</button>
       </aside>
-      <main className="px-4 md:px-8 py-6 max-w-[1280px] w-full"><Outlet /></main>
+      <main className="px-4 md:px-8 py-6 max-w-[1280px] w-full"><ToastProvider><Outlet /></ToastProvider></main>
     </div>
   );
 }

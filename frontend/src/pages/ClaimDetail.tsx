@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { useParams } from "react-router-dom";
-import { api, money, when, words, type J } from "../api";
+import { Link, useParams } from "react-router-dom";
+import { useToast } from "../components/Toast";
+import { api, docLabel, money, when, words, type J } from "../api";
 import { useAuth } from "../auth";
+import { DocGallery } from "../components/DocViewer";
 import JourneyRail from "../components/JourneyRail";
 import { Chip, Empty, ErrorBox, KV, Panel, SlaChip, Spinner, StatusChip, TierChip } from "../components/ui";
 
@@ -16,9 +18,18 @@ export default function ClaimDetail() {
   const { data: c, error } = useQuery({ queryKey: ["claim", id], queryFn: () => api<J>(`/claims/${id}`) });
   const internal = !["policyholder", "garage"].includes(user!.role);
 
+  const toast = useToast();
   const run = useMutation({
     mutationFn: (a: { path: string; json?: unknown; form?: FormData; idem?: string }) => api<J>(a.path, { method: "POST", json: a.json, form: a.form, idem: a.idem }),
-    onSuccess: (data) => { qc.setQueryData(["claim", id], data); void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "claim" }); },
+    onSuccess: (data, v) => {
+      qc.setQueryData(["claim", id], data);
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "claim" });
+      const p = v.path;
+      toast(p.endsWith("/process") ? "Agent review finished" : p.includes("/documents") ? "Document added" : p.includes("/estimates") ? "Estimate submitted and checked"
+        : p.includes("/decision") ? "Decision recorded" : p.includes("/adjust") ? "Amount adjusted" : p.includes("/payments") ? "Payment released"
+        : p.includes("/reconcile") ? "Bank credit confirmed, claim closed" : p.includes("/resolve") ? "Task completed" : "Saved");
+    },
+    onError: (e: Error) => toast(e.message, "bad"),
   });
 
   if (error) return <ErrorBox error={error} />;
@@ -33,7 +44,7 @@ export default function ClaimDetail() {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-3 flex-wrap"><h1 className="text-3xl font-semibold num">{c.claim_number}</h1><StatusChip status={c.status} />{internal && <TierChip tier={c.risk_tier} />}<SlaChip sla={c.sla} /></div>
-          <p className="text-mute mt-1">{c.policy.make} {c.policy.model} <span className="num">{c.vehicle_reg}</span> · {words(c.loss_type)} · {c.policy.holder_name}</p>
+          <p className="text-mute mt-1">{c.use_case && <Link to={`/claims?group=${encodeURIComponent(c.use_case_group)}`} className="text-brand font-medium hover:underline">{c.use_case} · </Link>}{c.policy.make} {c.policy.model} <span className="num">{c.vehicle_reg}</span> · {words(c.loss_type)} · {c.policy.holder_name}</p>
         </div>
         {a.can_process && <button className="btn-primary" disabled={run.isPending} onClick={() => run.mutate({ path: `/claims/${id}/process` })}>{c.status === "SUBMITTED" ? "Run agent review" : "Re-check documents"}</button>}
       </header>
@@ -115,15 +126,8 @@ function Overview({ c, internal }: { c: J; internal: boolean }) {
         </Panel>
       )}
 
-      <Panel title="Documents">
-        {c.documents.length === 0 ? <Empty title="No documents yet" hint="Upload the registration certificate, licence and photos." /> : (
-          <ul className="divide-y divide-line">{c.documents.map((d: J) => (
-            <li key={d.id} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-              <div><b>{words(d.doc_type)}</b> <span className="text-mute">{d.filename}</span>
-                {d.extracted && Object.keys(d.extracted).length > 0 && <div className="text-xs text-mute">{Object.entries(d.extracted).map(([k, v]) => `${words(k)}: ${v}`).join(" · ")}</div>}</div>
-              <Chip tone={d.extraction_status === "extracted" ? "ok" : "warn"} title="Photos and scans are not machine-read in this POC">{d.extraction_status === "extracted" ? "Read automatically" : "Needs person to verify"}</Chip>
-            </li>))}</ul>
-        )}
+      <Panel title={`Documents and photos (${c.documents.length})`}>
+        {c.documents.length === 0 ? <Empty title="No documents yet" hint="Upload the registration certificate, licence and photos." /> : <DocGallery claimId={c.id} docs={c.documents} />}
       </Panel>
     </div>
   );
@@ -288,7 +292,7 @@ function Upload({ c, run, busy }: { c: J; run: Run; busy: boolean }) {
   return (
     <Box title="Add a document">
       <div><label className="label" htmlFor="dt2">Type</label><select id="dt2" className="field" value={type} onChange={(e) => setType(e.target.value)}>
-        {["rc", "driving_licence", "damage_photo", "fir", "repair_estimate", "other"].map((t) => <option key={t} value={t}>{words(t)}</option>)}</select></div>
+        {["rc", "driving_licence", "damage_photo", "fir", "repair_estimate", "other"].map((t) => <option key={t} value={t}>{docLabel(t)}</option>)}</select></div>
       <input type="file" aria-label="Choose file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       <button className="btn-ghost w-full" disabled={!file || busy} onClick={() => { const fd = new FormData(); fd.append("doc_type", type); fd.append("file", file!); run({ path: `/claims/${c.id}/documents`, form: fd }); setFile(null); }}>Upload</button>
     </Box>

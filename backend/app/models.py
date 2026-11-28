@@ -83,6 +83,8 @@ class Claim(Base):
     damaged_components: Mapped[list] = mapped_column(JSON, default=list)
     preferred_language: Mapped[str] = mapped_column(String(5), default="en")
     garage_id: Mapped[str | None] = mapped_column(ForeignKey("garages.id"), nullable=True)
+    use_case: Mapped[str] = mapped_column(String(120), default="")  # demo scenario label (synthetic data only)
+    use_case_group: Mapped[str] = mapped_column(String(40), default="", index=True)
 
     # Outputs of the agent pipeline
     risk_tier: Mapped[str | None] = mapped_column(String(10), nullable=True, index=True)

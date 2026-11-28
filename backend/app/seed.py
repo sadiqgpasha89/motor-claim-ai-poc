@@ -3,8 +3,10 @@ what the pipeline would produce — nothing is hand-written into result tables."
 
 from __future__ import annotations
 
+import contextlib
 import io
 import logging
+import random
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -14,8 +16,9 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .models import Claim, Document, Garage, Policy, Task, User
+from .scenarios import HOLDERS, POLICIES, SCENARIOS
 from .security import hash_password
-from .services import audit, documents, orchestrator
+from .services import audit, documents, orchestrator, samples
 
 log = logging.getLogger("motorclaim.seed")
 NOW = lambda: datetime.now(UTC)  # noqa: E731
@@ -28,8 +31,21 @@ def _months(n: int) -> datetime:
 def seed_if_empty(db: Session) -> bool:
     if db.execute(select(func.count()).select_from(User)).scalar_one() > 0:
         return False
-    seed(db)
+    with _deterministic_ids():
+        seed(db)
     return True
+
+
+@contextlib.contextmanager
+def _deterministic_ids():
+    """Seed ids are reproducible, so every serverless instance that seeds its own copy issues the same user and claim
+    ids. Tokens issued by one instance stay valid on another. Runtime-created records use real random ids."""
+    rng, original = random.Random(20261128), uuid.uuid4
+    uuid.uuid4 = lambda: uuid.UUID(int=rng.getrandbits(128), version=4)  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        uuid.uuid4 = original  # type: ignore[assignment]
 
 
 def seed(db: Session) -> None:
@@ -58,6 +74,7 @@ def seed(db: Session) -> None:
     finance = user("finance@demo.in", "Fatima Sheikh", "finance_approver")
     user("auditor@demo.in", "Arvind Sen", "auditor")
     user("admin@demo.in", "Admin", "admin")
+    extra_holders = {k: user(email, name, "policyholder") for k, (email, name) in HOLDERS.items()}
     db.flush()
 
     def policy(holder: User, reg: str, make: str, model: str, seg: str, fuel: str, idv: str, age_m: int, addons: dict,
@@ -80,12 +97,19 @@ def seed(db: Session) -> None:
     p_lapsed = policy(priya, "KA09QW1111", "Maruti", "Baleno", "economy", "petrol", "520000", 30, {}, start_days_ago=400, end_days_ahead=-35)
     p_i20 = policy(aarav, "KA03HH2020", "Hyundai", "i20", "economy", "petrol", "650000", 20, zd)
     p_alto = policy(aarav, "KA04OL1000", "Maruti", "Alto", "economy", "petrol", "120000", 108, {})
+    pols = {"creta": p_creta, "swift": p_swift, "city": p_city, "bmw": p_bmw, "ev": p_ev, "lapsed": p_lapsed, "i20": p_i20, "alto": p_alto}
+    holders = {"aarav": aarav, "priya": priya, **extra_holders}
+    for key, spec in POLICIES.items():
+        pols[key] = policy(extra_holders[spec["holder"]], spec["reg"], spec["make"], spec["model"], spec["seg"], spec["fuel"], spec["idv"], spec["age"],
+                           spec["addons"], start_days_ago=spec.get("start", 180), end_days_ahead=spec.get("end", 185),
+                           cls=spec.get("cls", "private_car_under_1500cc"), ded=spec.get("ded", "1000.00"))
     db.flush()
 
     def docs(claim: Claim, who: User, *, skip: tuple[str, ...] = (), photo_bytes: bytes | None = None, lic_expiry: str = "2031-03-31") -> bytes:
         p = claim.policy
         reg = p.vehicle_reg
-        photo = photo_bytes or (b"\x89PNG\r\n\x1a\n" + uuid.uuid4().bytes * 8)
+        photo = photo_bytes or samples.damage_photo(
+            samples.zone_for(claim.loss_type, [d["component"] for d in claim.damaged_components]), int(claim.claim_number[-2:]) % 6, claim.claim_number)
         files = {
             "rc": (f"rc_{claim.claim_number}.txt", f"Registration Number: {reg}\nOwner: {p.holder_name}\nChassis: MA3{uuid.uuid4().hex[:10].upper()}\nRef: {claim.claim_number}\n".encode()),
             "driving_licence": (f"dl_{claim.claim_number}.txt", f"Licence Number: KA0120{uuid.uuid4().int % 10**9:09d}\nName: {p.holder_name}\nValid Until: {lic_expiry}\nRef: {claim.claim_number}\n".encode()),
@@ -231,7 +255,109 @@ def seed(db: Session) -> None:
     if s11 and s11.required_role == "claims_handler":
         orchestrator.decide_settlement(db, s11, h2, "approved", "Within handler authority; documents and survey verified.")
 
-    audit.record(db, actor="system:seed", action="seed.completed", payload={"claims": 11})
+
+    # ── 50 more use cases, each replayed through the real pipeline ────────────────────────────
+    def pending_settlement(c: Claim):
+        from .models import Settlement
+
+        return db.execute(select(Settlement).where(Settlement.claim_id == c.id, Settlement.status == "pending_approval")).scalars().first()
+
+    def approver_for(role: str) -> User:
+        return {"claims_handler": h2, "claims_manager": manager, "finance_approver": finance}.get(role, manager if role != "admin" else db.execute(
+            select(User).where(User.role == "admin")).scalars().first())
+
+    def resolve_open(c: Claim, stop: str) -> None:
+        for _ in range(6):
+            open_tasks = [t for t in db.execute(select(Task).where(Task.claim_id == c.id, Task.status == "open")).scalars() if t.kind in {"survey", "siu_investigation", "human_review"}]
+            todo = [t for t in open_tasks if not (stop == "survey" and t.kind == "siu_investigation")]
+            if not todo:
+                return
+            t = todo[0]
+            if t.kind == "survey":
+                orchestrator.resolve_task(db, t, surveyor, "completed", "Physical survey completed; damage is consistent with the reported loss.", {})
+            elif t.kind == "siu_investigation":
+                sub = stop == "siu_sub"
+                orchestrator.resolve_task(db, t, siu, "substantiated" if sub else "cleared",
+                                          "Statements and records reviewed; concerns remain unexplained." if sub else "Inquiries made; explanations are credible and documents verify.", {})
+                if sub:
+                    return
+            else:
+                who = manager if t.assigned_role == "claims_manager" else h2
+                outcome = "decline" if stop in {"decline"} else "proceed"
+                orchestrator.resolve_task(db, t, manager if outcome == "decline" else who, outcome,
+                                          "Policy and loss facts reviewed with the customer." if outcome == "proceed" else "Cover does not apply on the facts; repudiation approved.", {})
+
+    def drive(c: Claim, stop: str) -> None:
+        if stop == "intake":
+            return
+        resolve_open(c, stop)
+        if stop in {"survey", "siu_sub", "decline"}:
+            return
+        if stop == "pending":
+            return
+        s_ = pending_settlement(c)
+        if s_ and stop in {"reject", "send_back"}:
+            orchestrator.decide_settlement(db, s_, manager, "rejected" if stop == "reject" else "send_back",
+                                           "Survey finding indicates the loss is not accidental damage under the policy." if stop == "reject" else "Please obtain a second survey photo set before approval.")
+            return
+        if s_:
+            orchestrator.decide_settlement(db, s_, approver_for(s_.required_role), "approved", "Verified documents, survey and calculation; approved within authority.")
+        if stop == "approved":
+            return
+        from .models import Payment, Settlement
+
+        sett = db.execute(select(Settlement).where(Settlement.claim_id == c.id, Settlement.status == "approved")).scalars().first()
+        if sett and c.status == "APPROVED":
+            orchestrator.release_payment(db, c, sett, actor=finance.id, idempotency_key=f"seed-{c.claim_number}")
+        if stop == "paid":
+            return
+        pay_ = db.execute(select(Payment).where(Payment.claim_id == c.id, Payment.status == "initiated")).scalars().first()
+        if pay_:
+            orchestrator.reconcile_payment(db, pay_, finance)
+
+    inflated = [
+        {"component": "front_bumper", "line_type": "part", "description": "Front bumper assembly (OEM)", "amount": "34000"},
+        {"component": "front_bumper", "line_type": "labour", "description": "Bumper fitting", "amount": "4200"},
+        {"component": "bonnet", "line_type": "part", "description": "Bonnet panel", "amount": "28000"},
+        {"component": "bonnet", "line_type": "part", "description": "Bonnet panel (dup)", "amount": "28000"},
+        {"component": "headlamp_right", "line_type": "part", "description": "Headlamp RH", "amount": "46000"},
+        {"component": "roof", "line_type": "labour", "description": "Roof dent removal", "amount": "9500"},
+    ]
+    photos: dict[int, bytes] = {1: photo_c1}
+    done = 0
+    for i, sc in enumerate(SCENARIOS, start=1):
+        pol, holder = pols[sc["pol"]], holders[next((k for k, v in holders.items() if v.id == pols[sc["pol"]].holder_user_id), "aarav")]
+        garage_ = {"net": g_net, "ev": g_ev, "out": g_out, None: None}[sc["garage"]]
+        try:
+            with db.begin_nested():
+                c = make_claim(pol, holder, sc["loss"], sc["days"], sc["comps"], desc=sc["desc"], loc=sc["loc"], hour=sc.get("hour"), garage=garage_,
+                               reported_days_after=sc.get("rda", 0.3), third_party_involved=sc.get("third", False), injury=sc.get("injury", False),
+                               fir_number=sc.get("fir", ""), alcohol_involved=sc.get("alcohol", False), licence_valid=sc.get("lic_ok", True),
+                               airbags_deployed=sc.get("airbags", False), preferred_language=sc.get("lang", "en"),
+                               use_case=sc["title"], use_case_group=sc["cat"])
+                photos[i] = docs(c, holder, skip=sc.get("skip", ()), photo_bytes=photos.get(sc["reuse"]) if sc.get("reuse") else None,
+                                 lic_expiry=sc.get("lic_expiry", "2031-03-31"))
+                orchestrator.process_claim(db, c, holder.id)
+                if sc.get("est") == "inflated":
+                    orchestrator.submit_garage_estimate(db, c, garage_u, inflated)
+                drive(c, sc["stop"])
+                if sc["days"] > 8:
+                    c.reported_at = min(c.reported_at, NOW() - timedelta(days=sc["days"] - sc.get("rda", 0.3)))
+                db.flush()
+            done += 1
+        except Exception:  # noqa: BLE001 - one odd scenario must never stop the app from starting
+            log.exception("scenario %s failed (%s)", i, sc["title"])
+
+    originals = {c1: ("Parking scrape, paid and closed", "Fast-track"), c2: ("Side-swipe, auto-approved, payment in flight", "Fast-track"),
+                 c3: ("Low-risk claim above the auto-approval limit", "Fast-track"), c4: ("Garage estimate with anomalies, deadline breached", "Estimate checks"),
+                 c5: ("Survey done, awaiting manager approval", "Collision"), c6: ("Night-time claim with fraud signals", "Fraud signals"),
+                 c7: ("Flood total loss, awaiting manager", "Flood"), c8: ("Documents missing, customer asked", "Coverage"),
+                 c9: ("Expired policy, referred to a person", "Coverage"), c10: ("EV battery and airbag damage", "EV"),
+                 c11: ("Approved, waiting for finance to release payment", "Collision")}
+    for cl, (title, grp) in originals.items():
+        cl.use_case, cl.use_case_group = title, grp
+
+    audit.record(db, actor="system:seed", action="seed.completed", payload={"claims": 11 + done})
     db.commit()
     log.info("seeded demo data")
     _ = (fnol, h1, siu, manager, io)  # personas are used interactively via the UI

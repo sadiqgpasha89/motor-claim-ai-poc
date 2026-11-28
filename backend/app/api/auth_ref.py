@@ -78,3 +78,18 @@ def garages(user: User = Depends(current_user), db: Session = Depends(get_db)):
         {"id": g.id, "name": g.name, "city": g.city, "network": g.network, "ev_certified": g.ev_certified}
         for g in db.execute(select(Garage).order_by(Garage.name)).scalars()
     ]
+
+
+@router.get("/reference/use-cases", tags=["reference"])
+def use_case_library(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The demo scenario library: every seeded use case grouped by category, with where the claim stands now."""
+    if user.role in {Role.POLICYHOLDER.value, Role.GARAGE.value}:
+        return []
+    from ..models import Claim
+
+    groups: dict[str, list[dict]] = {}
+    for c in db.execute(select(Claim).where(Claim.use_case != "").order_by(Claim.claim_number)).unique().scalars():
+        groups.setdefault(c.use_case_group or "Other", []).append(
+            {"id": c.id, "claim_number": c.claim_number, "title": c.use_case, "status": c.status, "risk_tier": c.risk_tier,
+             "loss_type": c.loss_type, "vehicle": f"{c.policy.make} {c.policy.model}"})
+    return [{"group": g, "items": items} for g, items in groups.items()]

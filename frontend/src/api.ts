@@ -51,3 +51,17 @@ export const when = (iso?: string | null) =>
 export const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—");
 
 export const words = (s?: string | null) => (s ?? "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+
+/** Fetches a protected file (needs the bearer token, so it cannot be a plain <img src>) as a blob. */
+export async function fetchBlob(path: string): Promise<Blob> {
+  const t = token.get();
+  const res = await fetch(BASE + path, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, data?.error?.code ?? "ERROR", data?.error?.message ?? "Could not load the file");
+  }
+  return res.blob();
+}
+
+const DOC_LABEL: Record<string, string> = { rc: "Registration certificate", driving_licence: "Driving licence", damage_photo: "Damage photo", fir: "FIR copy", repair_estimate: "Repair estimate", other: "Other document" };
+export const docLabel = (t: string) => DOC_LABEL[t] ?? words(t);
