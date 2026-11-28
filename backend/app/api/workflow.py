@@ -12,7 +12,7 @@ from ..models import Claim, Payment, Settlement, Task, User
 from ..schemas import AdjustIn, DecisionIn, TaskResolveIn
 from ..security import Role, current_user, require_roles
 from ..serializers import claim_360
-from ..services import orchestrator
+from ..services import escalation, orchestrator
 from ..services.authority import RANK
 
 router = APIRouter(tags=["workflow"])
@@ -122,3 +122,11 @@ def payments(user: User = Depends(require_roles(Role.FINANCE_APPROVER, Role.AUDI
         waiting.append({"claim_id": c.id, "claim_number": c.claim_number, "net_payable_inr": str(s.net_payable_inr) if s else None,
                         "holder_name": c.policy.holder_name})
     return {"payments": out, "awaiting_release": waiting}
+
+
+@router.post("/sla/escalations/run")
+def run_sla_escalations(user: User = Depends(require_roles(Role.CLAIMS_MANAGER)), db: Session = Depends(get_db)):
+    """Raises a manager task for every open claim whose SLA clock is at risk or breached. Safe to call repeatedly."""
+    result = escalation.run_sla_escalations(db, actor=user.id)
+    db.commit()
+    return result

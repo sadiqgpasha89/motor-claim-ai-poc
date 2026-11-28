@@ -304,6 +304,7 @@ function TaskForm({ t, c, run, busy }: { t: J; c: J; run: Run; busy: boolean }) 
     survey: [["completed", "Survey complete"]],
     siu_investigation: [["cleared", "Signals cleared"], ["substantiated", "Signals substantiated"]],
     human_review: [["proceed", "Proceed with claim"], ["request_documents", "Ask customer for documents"], ["decline", "Decline claim (manager)"]],
+    sla_escalation: [["acknowledged", "Acknowledge escalation"]],
   };
   const [outcome, setOutcome] = useState(outcomes[t.kind][0][0]);
   const [notes, setNotes] = useState("");

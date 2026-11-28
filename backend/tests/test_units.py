@@ -91,6 +91,53 @@ def test_fraud_score_can_never_be_the_ground_for_rejection():
         assert_fraud_score_never_rejects("rejected", "Rejected because fraud_score is 0.9", D("0.9"))
     assert e.value.status_code == 409
     assert_fraud_score_never_rejects("rejected", "Policy exclusion SEC-2-1 confirmed by FIR", D("0.9"))  # no raise
+    assert_fraud_score_never_rejects("rejected", "SIU substantiated misrepresentation of the loss circumstances", D("0.9"))  # facts, not a score
+
+
+@pytest.mark.parametrize("rationale", [
+    "Declined: Fraud Risk Score is high", "rejecting because the ML score is above threshold", "auto-reject per model", "fraud-probability 0.8",
+])
+def test_score_wording_variants_are_blocked_as_rejection_grounds(rationale):
+    with pytest.raises(DomainError):
+        assert_fraud_score_never_rejects("rejected", rationale, D("0.9"))
+
+
+def _chunk(kind: bytes, data: bytes) -> bytes:
+    import struct
+    import zlib
+
+    body = kind + data
+    return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+
+def test_image_structure_checks():
+    import struct
+    import zlib
+
+    good = (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
+            + _chunk(b"IDAT", zlib.compress(b"\x00" * 14)) + _chunk(b"IEND", b""))
+    assert documents._png_ok(good)
+    assert not documents._png_ok(good[:-5])  # truncated
+    assert not documents._png_ok(good.replace(b"IDAT", b"IDAX"))  # crc no longer matches
+    no_idat = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)) + _chunk(b"IEND", b"")
+    assert not documents._png_ok(no_idat)
+    zero = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", struct.pack(">IIBBBBB", 0, 2, 8, 2, 0, 0, 0)) + _chunk(b"IDAT", b"x") + _chunk(b"IEND", b"")
+    assert not documents._png_ok(zero)
+
+    jpeg = (b"\xff\xd8" + b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+            + b"\xff\xc0\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00" + b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00\x00" + b"\xff\xd9")
+    assert documents._jpeg_ok(jpeg)
+    assert not documents._jpeg_ok(jpeg[:-2])  # no EOI
+    assert not documents._jpeg_ok(b"\xff\xd8\xff" + b"junk" * 8)
+    assert documents._webp_ok(b"RIFF" + (4).to_bytes(4, "little") + b"WEBP")
+    assert not documents._webp_ok(b"RIFF" + (400).to_bytes(4, "little") + b"WEBP")
+
+
+def test_verification_gap_requires_the_key_field():
+    assert documents.verification_gap("rc", {"registration": "KA05MN4321"}, "extracted") is None
+    assert documents.verification_gap("rc", {}, "unread")
+    assert documents.verification_gap("rc", {"holder_name": "A"}, "extracted")  # read, but not the registration
+    assert documents.verification_gap("damage_photo", {}, "unread") is None  # photos are not identity documents
 
 
 def test_fraud_score_is_noisy_or_and_bounded():

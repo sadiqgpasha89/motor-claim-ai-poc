@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from ..errors import DomainError, ErrorCode
@@ -10,6 +11,10 @@ from ..rules import get_rule, rule_version
 
 RANK = {"claims_handler": 1, "claims_manager": 2, "finance_approver": 3, "admin": 4}
 REJECTION_WORDS = {"rejected", "repudiated", "declined", "auto_rejected"}
+# A rejection may rest on substantiated facts (policy exclusion, SIU finding) but never on a model score. This is a
+# wording heuristic, not proof: the authoritative control is that rejection needs a human claims manager.
+_SCORE_AS_GROUND = re.compile(
+    r"fraud[\s_-]*(score|risk|probability|model|rating)|auto[\s_-]*reject|risk[\s_-]*score|(ml|ai|model)[\s_-]*score", re.I)
 
 
 def required_authority(amount: Decimal, conditions: list[str]) -> tuple[str, list[str]]:
@@ -35,8 +40,7 @@ def required_authority(amount: Decimal, conditions: list[str]) -> tuple[str, lis
 
 def assert_fraud_score_never_rejects(decision: str, rationale: str, fraud_score: Decimal) -> None:
     if decision.lower() in REJECTION_WORDS or decision == "rejected":
-        low = rationale.lower()
-        if "fraud_score" in low or "auto_reject_fraud" in low or "fraud score" in low:
+        if _SCORE_AS_GROUND.search(rationale):
             raise DomainError(
                 ErrorCode.HUMAN_REVIEW_REQUIRED,
                 f"A fraud score ({fraud_score}) can never determine a claim decision. "

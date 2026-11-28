@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base, Money, UTCDateTime
@@ -253,7 +253,13 @@ class Approval(Base):
 
 class Payment(Base):
     __tablename__ = "payments"
-    __table_args__ = (UniqueConstraint("idempotency_key", name="uq_payment_idem"),)
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_payment_idem"),
+        # one live payment per settlement, enforced by the database (fresh databases; existing ones rely on the row lock)
+        Index("uq_payment_live_settlement", "settlement_id", unique=True,
+              postgresql_where=text("status in ('initiated', 'reconciled')"),
+              sqlite_where=text("status in ('initiated', 'reconciled')")),
+    )
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
     claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
     settlement_id: Mapped[str] = mapped_column(ForeignKey("settlements.id"), index=True)

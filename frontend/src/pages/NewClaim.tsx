@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, day, money, words, type J } from "../api";
 import { ErrorBox, Panel, Spinner } from "../components/ui";
+import { samplePng } from "../samplePng";
 
 const LOSS = ["collision", "overturning", "fire", "flood", "theft", "vandalism", "natural_calamity"];
 const SEV = ["minor", "moderate", "severe"] as const;
@@ -16,9 +17,7 @@ function localNow() {
 }
 
 function sampleFiles(reg: string, name: string): Record<string, File> {
-  const png = new Uint8Array(64);
-  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  crypto.getRandomValues(png.subarray(8));
+  const png = samplePng();
   return {
     rc: new File([`Registration Number: ${reg}\nOwner: ${name}\n`], "rc-sample.txt", { type: "text/plain" }),
     driving_licence: new File([`Licence Number: KA0120200012345\nName: ${name}\nValid Until: 2031-03-31\n`], "licence-sample.txt", { type: "text/plain" }),

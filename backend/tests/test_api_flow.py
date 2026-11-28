@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from .conftest import new_claim, upload, upload_full_set
+from .conftest import new_claim, png, upload, upload_full_set
 
 API = "/api/v1"
 H = lambda r: r  # noqa: E731
@@ -72,14 +72,18 @@ def test_fast_track_straight_through_to_closed(client, login):
     assert "risk_tier" not in c  # customers do not see internal risk routing
     internal = get(client, login("handler@demo.in"), c["id"])
     assert internal["risk_tier"] == "LOW" and internal["path_code"] == "fast_track"
-    assert c["status"] == "PAYMENT_PENDING"  # auto-approved within ₹25,000 and payment initiated
+    assert c["status"] == "APPROVED"  # auto-approved within ₹25,000, but money moves only on a finance release
+    assert c["payments"] == []
     s = internal["settlements"][0]
     assert s["auto_approved"] and s["status"] == "approved"
     assert Decimal(s["net_payable_inr"]) <= Decimal("25000")
     assert Decimal(s["net_payable_inr"]) == Decimal(s["gross_assessed_inr"]) - Decimal(s["depreciation_inr"]) - Decimal(s["compulsory_excess_inr"])
+    assert client.post(f"{API}/claims/{c['id']}/payments", headers={**aarav, "Idempotency-Key": "cust-key-0001"}).status_code == 403
+    assert client.post(f"{API}/claims/{c['id']}/payments", headers={**login("handler@demo.in"), "Idempotency-Key": "hand-key-0001"}).status_code == 403
+    c = client.post(f"{API}/claims/{c['id']}/payments", headers={**finance, "Idempotency-Key": "fast-track-0001"}).json()
+    assert c["status"] == "PAYMENT_PENDING"
     pay = c["payments"][0]
     assert Decimal(pay["amount_inr"]) == Decimal(s["net_payable_inr"]) and pay["status"] == "initiated"
-    assert pay["idempotency_key"] is None  # internal detail, hidden from the customer
 
     closed = client.post(f"{API}/payments/{pay['id']}/reconcile", headers=finance).json()
     assert closed["status"] == "CLOSED" and closed["payments"][0]["utr"].startswith("UTR")
@@ -151,9 +155,9 @@ def test_missing_documents_pause_the_clock_then_resume_on_upload(client, login):
     assert c["status"] == "CLARIFICATION_REQUESTED" and c["sla"]["status"] == "paused"
     assert any(m["event"] == "documents_required" for m in c["messages"])
     upload(client, aarav, c["id"], "driving_licence", "dl.txt", b"Licence Number: KA0120200012345\nValid Until: 2031-03-31\n")
-    r = upload(client, aarav, c["id"], "damage_photo", "d.png", b"\x89PNG\r\n\x1a\n" + b"x" * 40)
+    r = upload(client, aarav, c["id"], "damage_photo", "d.png", png())
     assert r.status_code == 201
-    assert r.json()["status"] in {"PAYMENT_PENDING", "SETTLEMENT_PENDING_APPROVAL", "SURVEY_REQUIRED"}  # evidence re-ran the pipeline
+    assert r.json()["status"] in {"APPROVED", "SETTLEMENT_PENDING_APPROVAL", "SURVEY_REQUIRED"}  # evidence re-ran the pipeline
 
 
 def test_upload_rejects_bad_files(client, login):
@@ -190,7 +194,9 @@ def test_coverage_exclusion_is_referred_and_only_a_manager_can_decline(client, l
     assert client.post(f"{API}/tasks/{task['id']}/resolve", headers=handler, json={"outcome": "decline", "notes": notes}).status_code == 403
     done = client.post(f"{API}/tasks/{task['id']}/resolve", headers=manager, json={"outcome": "decline", "notes": notes}).json()
     assert done["status"] == "DECLINED"
-    assert any(m["event"] == "claim_declined" for m in done["messages"])
+    declined = [m for m in done["messages"] if m["event"] == "claim_declined"]
+    assert declined
+    assert all("police medical report" not in m["body"] and "SEC-2-1" not in m["body"] for m in declined)  # no handler free text to customers
 
 
 def test_siu_substantiated_goes_to_a_manager_never_auto_rejects(client, login):
@@ -275,3 +281,99 @@ def test_document_file_is_viewable_and_access_controlled(client, login):
 def test_seed_has_sixty_one_claims(client, login):
     h = login("manager@demo.in")
     assert client.get("/api/v1/claims?limit=1", headers=h).json()["total"] >= 61
+
+
+def _file_with_images_only(client, headers, claim):
+    """RC, licence and photo all uploaded as images: received, but nothing a machine can read."""
+    for dtype in ("rc", "driving_licence", "damage_photo"):
+        assert upload(client, headers, claim["id"], dtype, f"{dtype}.png", png()).status_code == 201
+    return client.post(f"{API}/claims/{claim['id']}/process", headers=headers).json()
+
+
+def test_unreadable_identity_documents_never_reach_straight_through_processing(client, login):
+    aarav, handler = login("policyholder@demo.in"), login("handler@demo.in")
+    c = new_claim(client, aarav, "KA05MN4321", [("rear_bumper", "minor")])
+    _file_with_images_only(client, aarav, c)
+    internal = get(client, handler, c["id"])
+    assert internal["risk_tier"] == "MEDIUM" and "DOCS_UNVERIFIED" in {r["code"] for r in internal["risk_reasons"]}
+    assert internal["status"] == "SURVEY_REQUIRED"
+    assert internal["payments"] == [] and not any(s["auto_approved"] for s in internal["settlements"])
+    doc_run = next(r for r in internal["agent_runs"] if r["agent"] == "document_intelligence")
+    assert {u["doc_type"] for u in doc_run["output"]["unverified"]} == {"rc", "driving_licence"}
+
+
+def test_one_readable_file_per_type_is_enough_to_verify(client, login):
+    aarav, handler = login("policyholder@demo.in"), login("handler@demo.in")
+    c = new_claim(client, aarav, "KA05MN4321", [("rear_bumper", "minor")])
+    assert upload(client, aarav, c["id"], "rc", "rc_scan.png", png()).status_code == 201  # scan first, unreadable
+    upload_full_set(client, aarav, c)  # then readable text copies of every document
+    client.post(f"{API}/claims/{c['id']}/process", headers=aarav)
+    internal = get(client, handler, c["id"])
+    assert "DOCS_UNVERIFIED" not in {r["code"] for r in internal["risk_reasons"]}  # (other reasons, e.g. repeat claims, may still apply)
+
+
+def test_corrupt_images_are_rejected_at_upload(client, login):
+    aarav = login("policyholder@demo.in")
+    c = new_claim(client, aarav, "KA05MN4321", [("rear_bumper", "minor")])
+    good = png()
+    for name, data in {
+        "header_only.png": b"\x89PNG\r\n\x1a\n" + b"x" * 40,
+        "truncated.png": good[:-12],
+        "bad_crc.png": good[:20] + bytes([good[20] ^ 0xFF]) + good[21:],
+        "not_a_jpeg.jpg": b"\xff\xd8\xff" + b"junk" * 10,
+    }.items():
+        r = upload(client, aarav, c["id"], "damage_photo", name, data)
+        assert r.status_code == 400, name
+    assert upload(client, aarav, c["id"], "damage_photo", "ok.png", good).status_code == 201
+
+
+def test_sla_escalation_raises_one_manager_task_and_is_idempotent(client, login):
+    manager, handler = login("manager@demo.in"), login("handler@demo.in")
+    assert client.post(f"{API}/sla/escalations/run", headers=handler).status_code == 403
+    first = client.post(f"{API}/sla/escalations/run", headers=manager).json()
+    assert first["breached"] >= 1 and first["raised"] >= 1
+    again = client.post(f"{API}/sla/escalations/run", headers=manager).json()
+    assert again["raised"] == 0 and again["escalated_up"] == 0  # nothing new: no duplicate tasks
+
+    mine = client.get(f"{API}/tasks", headers=manager).json()
+    esc = [t for t in mine if t["kind"] == "sla_escalation"]
+    assert esc and len({t["claim_id"] for t in esc}) == len(esc)  # one open escalation per claim
+    t = esc[0]
+    before = get(client, manager, t["claim_id"])["status"]
+    assert client.post(f"{API}/tasks/{t['id']}/resolve", headers=handler, json={"outcome": "acknowledged", "notes": "Looking at it now."}).status_code == 403
+    done = client.post(f"{API}/tasks/{t['id']}/resolve", headers=manager, json={"outcome": "acknowledged", "notes": "Chasing the surveyor today."})
+    assert done.status_code == 200 and done.json()["status"] == before  # an acknowledgement never moves the claim
+    audit = client.get(f"{API}/audit", headers=login("auditor@demo.in"), params={"claim_id": t["claim_id"]})
+    assert audit.status_code == 200 and "sla.escalated" in audit.text
+    assert client.get(f"{API}/audit/verify", headers=login("auditor@demo.in")).json()["valid"]
+
+
+def _night_codes(client, login, reg, incident_at):
+    aarav, handler = login("policyholder@demo.in"), login("handler@demo.in")
+    c = new_claim(client, aarav, reg, [("rear_bumper", "minor")], incident_at=incident_at)
+    upload_full_set(client, aarav, c)
+    client.post(f"{API}/claims/{c['id']}/process", headers=aarav)
+    return {f["code"] for f in get(client, handler, c["id"])["fraud_indicators"]}
+
+
+def test_night_rule_uses_indian_local_time_not_utc(client, login):
+    assert "FRD-NIGHT-NO-WITNESS" in _night_codes(client, login, "KA03HH2020", "2026-11-26T20:30:00Z")  # 02:00 IST
+    assert "FRD-NIGHT-NO-WITNESS" not in _night_codes(client, login, "KA04OL1000", "2026-11-26T02:30:00Z")  # 08:00 IST, was "night" in UTC
+
+
+def test_database_allows_only_one_live_payment_per_settlement(client):
+    import pytest
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+
+    from app.db import session_factory
+    from app.models import Payment
+
+    with session_factory()() as db:
+        pay = db.execute(select(Payment).where(Payment.status.in_(["initiated", "reconciled"]))).scalars().first()
+        assert pay is not None
+        db.add(Payment(claim_id=pay.claim_id, settlement_id=pay.settlement_id, amount_inr=pay.amount_inr, payee="Second payee",
+                       idempotency_key="second-live-payment-key"))
+        with pytest.raises(IntegrityError):
+            db.flush()
+        db.rollback()

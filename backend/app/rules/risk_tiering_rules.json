@@ -12,6 +12,7 @@
   "controls": {
     "low_risk_max_estimate_inr": "49999.99",
     "fast_track_auto_approval_limit_inr": "25000.00",
+    "fast_track_auto_release_payment": false,
     "fast_track_assisted_limit_inr": "49999.99",
     "significant_loss_threshold_inr": "250000.00",
     "ctl_idv_ratio_threshold": "0.75",

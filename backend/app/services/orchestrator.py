@@ -37,6 +37,7 @@ from .agents import (
     open_gating_tasks,
     qa_compliance,
     settlement_recommendation,
+    unverified_documents,
 )
 from .authority import RANK, validate_checker
 from .calculator import q
@@ -188,6 +189,7 @@ def _maybe_auto_approve(ctx: Ctx, s: Settlement) -> None:
         and claim.fraud_score < FRAUD_WATCH
         and not ctx.scratch.get("estimate_anomalies")
         and not detect_prompt_injection(f"{claim.description} {claim.location}")
+        and not unverified_documents(db, claim)
         and s.net_payable_inr <= limit
         and s.net_payable_inr > 0
     )
@@ -202,7 +204,9 @@ def _maybe_auto_approve(ctx: Ctx, s: Settlement) -> None:
     audit.record(db, actor=checker, action="settlement.approved", claim_id=claim.id,
                  payload={"settlement_id": s.id, "net": str(s.net_payable_inr), "auto": True})
     comms.notify(db, claim, "settlement_approved", str(s.net_payable_inr))
-    release_payment(db, claim, s, actor=checker, idempotency_key=f"auto-{s.id}")
+    # Approval may be automatic; releasing money stays a finance action unless the rule catalogue explicitly allows otherwise.
+    if ctl.get("fast_track_auto_release_payment", False):
+        release_payment(db, claim, s, actor=checker, idempotency_key=f"auto-{s.id}")
 
 
 # ───────────────────────── human tasks ─────────────────────────
@@ -210,6 +214,7 @@ _TASK_ROLES = {
     "survey": {"surveyor"},
     "siu_investigation": {"siu_investigator"},
     "human_review": {"claims_handler", "claims_manager"},
+    "sla_escalation": {"claims_manager"},
 }
 
 
@@ -226,7 +231,7 @@ def resolve_task(db: Session, task: Task, user: User, outcome: str, notes: str, 
         raise DomainError(ErrorCode.VALIDATION_ERROR, "Please record notes (at least 10 characters)", 400)
 
     valid = {"survey": {"completed"}, "siu_investigation": {"cleared", "substantiated"},
-             "human_review": {"proceed", "decline", "request_documents"}}
+             "human_review": {"proceed", "decline", "request_documents"}, "sla_escalation": {"acknowledged"}}
     if outcome not in valid.get(task.kind, set()):
         raise DomainError(ErrorCode.VALIDATION_ERROR, f"Outcome must be one of {sorted(valid.get(task.kind, []))}", 400)
 
@@ -238,6 +243,8 @@ def resolve_task(db: Session, task: Task, user: User, outcome: str, notes: str, 
     audit.record(db, actor=actor, action="task.resolved", claim_id=claim.id,
                  payload={"task_id": task.id, "kind": task.kind, "outcome": outcome, "notes": notes})
 
+    if task.kind == "sla_escalation":  # an acknowledgement only: it must never move the claim through the workflow
+        return claim
     if task.kind == "survey":
         overrides = payload.get("severity_overrides") or {}
         if overrides:
@@ -355,6 +362,8 @@ def release_payment(db: Session, claim: Claim, s: Settlement, *, actor: str, ide
         return existing  # safe retry: same response, no second payment
     if s.status != "approved" or claim.status != "APPROVED":
         raise DomainError(ErrorCode.STATE_CONFLICT, "Payment can only be released for an approved settlement", 409)
+    # Serialise concurrent releases for one settlement (row lock on Postgres; SQLite already has a single writer).
+    db.execute(select(Settlement.id).where(Settlement.id == s.id).with_for_update())
     dup = db.execute(select(Payment).where(Payment.settlement_id == s.id, Payment.status.in_(["initiated", "reconciled"]))).scalars().first()
     if dup:
         raise DomainError(ErrorCode.STATE_CONFLICT, "A payment already exists for this settlement (double-payment guard)", 409)
