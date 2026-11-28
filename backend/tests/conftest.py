@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
+import struct
 import uuid
+import zlib
 
 import pytest
 from fastapi.testclient import TestClient
@@ -45,7 +47,15 @@ def login(client):
 
 
 def png() -> bytes:
-    return b"\x89PNG\r\n\x1a\n" + uuid.uuid4().bytes * 6
+    """A structurally valid 1x1 PNG, unique per call (a random tEXt chunk keeps each SHA-256 different)."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"tEXt", b"Comment\x00" + uuid.uuid4().hex.encode()) + chunk(b"IDAT", zlib.compress(b"\x00\x10\x20\x30"))
+            + chunk(b"IEND", b""))
 
 
 def upload(client, headers, claim_id, doc_type, name, data):

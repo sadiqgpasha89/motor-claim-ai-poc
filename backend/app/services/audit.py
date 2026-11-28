@@ -6,12 +6,13 @@ import hashlib
 import json
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from ..models import AuditEvent, utcnow
 
 GENESIS = "0" * 64
+_CHAIN_LOCK_KEY = 724_001  # arbitrary application-wide advisory-lock id for the audit chain
 
 
 def _canonical(payload: Any) -> str:
@@ -27,6 +28,10 @@ def record(
     db: Session, *, actor: str, action: str, claim_id: str | None = None, payload: dict | None = None
 ) -> AuditEvent:
     safe_payload = json.loads(_canonical(payload or {}))  # JSON-normalise so the hash survives a DB round trip
+    if db.get_bind().dialect.name == "postgresql":
+        # Two concurrent writers would otherwise both chain onto the same previous hash and fork the chain; the lock is
+        # held until the surrounding transaction ends, so the next writer sees this event as the head.
+        db.execute(text("select pg_advisory_xact_lock(:k)"), {"k": _CHAIN_LOCK_KEY})
     last = db.execute(select(AuditEvent).order_by(AuditEvent.seq.desc()).limit(1)).scalar_one_or_none()
     prev = last.hash if last else GENESIS
     now = utcnow()

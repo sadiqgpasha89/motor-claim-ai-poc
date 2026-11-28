@@ -11,7 +11,7 @@ docker compose up --build        # http://localhost:8000  (API docs: /api/docs)
 # or locally
 make setup && make run           # builds the UI, serves it from FastAPI on :8000
 # dev mode: (cd backend && .venv/bin/uvicorn app.main:app --reload) and (cd frontend && npm run dev)
-make test                        # 36 backend tests
+make test                        # 51 backend tests
 ```
 
 Demo logins, all with password `Demo@1234`: `policyholder@demo.in`, `handler@demo.in`, `manager@demo.in`, `finance@demo.in`, `surveyor@demo.in`, `siu@demo.in`, `auditor@demo.in`. The login page has a persona picker.
@@ -24,7 +24,8 @@ Demo logins, all with password `Demo@1234`: `policyholder@demo.in`, `handler@dem
 | Handler | CLM-00003 is waiting for approval; CLM-00009 is a human-review case (expired policy). |
 | Manager | Approvals queue: CLM-00005, CLM-00007 (flood total loss). Only managers can reject. |
 | Surveyor / SIU | CLM-00004 (inflated garage estimate), CLM-00006 (fraud score 0.73, which only routes to a person). |
-| Finance | CLM-00011 is approved: release payment, then confirm the bank credit to close. |
+| Finance | The **Payments** queue lists every approved claim awaiting release (including auto-approved fast-track ones): release payment, then confirm the bank credit to close. |
+| Manager (SLA) | Call `POST /api/v1/sla/escalations/run` (or any scheduler) to raise a manager task for each at-risk or breached claim. |
 | Auditor | Audit trail with hash-chain verification. |
 
 ## Use-case library and evidence viewer
@@ -38,11 +39,11 @@ Damage photos are generated PNG illustrations. Open any document from a claim to
 - **Backend**: FastAPI, SQLAlchemy 2 (SQLite by default; set `DATABASE_URL` for Postgres), JWT auth, correlation IDs, JSON logs.
 - **Frontend**: Vite, React 18, TypeScript (strict), Tailwind, TanStack Query.
 - **Agents** (deterministic rules; the LLM is optional and only writes the summary): FNOL concierge (prompt-injection scan), document intelligence, coverage (TF-IDF clause retrieval, never auto-declines), damage assessment (rate card), estimate validation, fraud (advisory score, never rejects), triage, settlement (exact `Decimal`, depreciation, add-ons, constructive-total-loss), QA.
-- **Governance**: 15+ state workflow; fast-track auto-approval (net ≤ ₹25,000, low risk, covered, no anomalies); delegation-of-authority tiers; maker cannot approve own work; fraud score can never be cited for rejection; finance-only payments with idempotency keys and a double-payment guard; SHA-256 hash-chained audit log; IRDAI-style SLA clocks; role-based redaction; IDOR returns 404.
+- **Governance**: 15+ state workflow; fast-track auto-approval (net ≤ ₹25,000, low risk, covered, no anomalies, identity documents machine-read) that approves but never pays: money moves only through a finance release, unless `fast_track_auto_release_payment` is switched on in the risk rules; delegation-of-authority tiers; maker cannot approve own work; fraud score can never be cited for rejection; finance-only payments with idempotency keys and a double-payment guard; SHA-256 hash-chained audit log; IRDAI-style SLA clocks with escalation tasks for at-risk and breached claims; role-based redaction; IDOR returns 404.
 
 ## Limits of this POC
 
-Image and scanned-document OCR and vision are stubbed (images are flagged "needs a person to verify"); text and PDF are read for real. The LLM provider defaults to `none`. The login rate limiter is in-process. SQLite is the default store. Bank, SMS and WhatsApp integrations are simulated.
+Image and scanned-document OCR and vision are stubbed. Text and PDF are read for real; images are structurally validated and kept, but an RC, licence or FIR that cannot be machine-read sends the claim to a person (`DOCS_UNVERIFIED`) instead of the fast-track. Damage severity is declared by the claimant or surveyor: photos are not analysed yet. The LLM provider defaults to `none`. The login rate limiter is in-process. SQLite is the default store. Bank, SMS and WhatsApp integrations are simulated (messages are written to the database, not sent). SLA escalation runs when `POST /sla/escalations/run` is called; wire it to a scheduler to make it automatic.
 
 ## Deploy on Vercel
 

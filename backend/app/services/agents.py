@@ -10,7 +10,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -32,12 +32,13 @@ from ..rules import get_rule, rule_version
 from ..security import detect_prompt_injection
 from . import calculator, ratecard, retrieval
 from .authority import required_authority
-from .documents import normalise_reg
+from .documents import normalise_reg, verification_gap
 
 ZERO = Decimal("0.00")
 COVERED_PERILS = {"collision", "overturning", "fire", "flood", "theft", "vandalism", "natural_calamity"}
 PHOTO_NOT_NEEDED = {"theft"}
 FIR_REQUIRED_FOR = {"theft", "fire", "vandalism"}
+IST = timezone(timedelta(hours=5, minutes=30))  # claims are Indian motor claims: "night" means local night, not UTC night
 
 
 @dataclass
@@ -115,6 +116,22 @@ def compute_doc_findings(db: Session, claim: Claim) -> list[dict[str, Any]]:
     return findings
 
 
+def unverified_documents(db: Session, claim: Claim) -> list[dict[str, str]]:
+    """Document types (RC, licence, FIR) for which no uploaded file could be machine-read. A person must verify them.
+
+    Images and scans count as received but never as read until a real OCR provider is plugged in, so they cannot support
+    straight-through processing."""
+    by_type: dict[str, list[Document]] = {}
+    for d in db.execute(select(Document).where(Document.claim_id == claim.id)).scalars():
+        by_type.setdefault(d.doc_type, []).append(d)
+    out: list[dict[str, str]] = []
+    for dtype, docs in sorted(by_type.items()):
+        gaps = [verification_gap(dtype, d.extracted or {}, d.extraction_status) for d in docs]
+        if gaps and all(g is not None for g in gaps):
+            out.append({"doc_type": dtype, "reason": gaps[0] or ""})
+    return out
+
+
 def days_to_intimate(claim: Claim) -> int:
     return (_aware(claim.reported_at) - _aware(claim.incident_at)).days
 
@@ -162,17 +179,21 @@ def document_intelligence(ctx: Ctx) -> dict[str, Any]:
 
         findings = compute_doc_findings(ctx.db, c)
         unread = [d.filename for d in docs if d.extraction_status == "unread"]
-        t["status"] = "warn" if (missing or findings) else "ok"
+        unverified = unverified_documents(ctx.db, c)
+        t["status"] = "warn" if (missing or findings or unverified) else "ok"
         t["summary"] = (
             f"{len(docs)} document(s) received; missing: {', '.join(missing)}" if missing
             else f"Document set complete ({len(docs)} files)"
-        ) + (f"; {len(findings)} cross-check finding(s)" if findings else "")
+        ) + (f"; {len(findings)} cross-check finding(s)" if findings else "") + (
+            f"; needs a person to verify: {', '.join(u['doc_type'] for u in unverified)}" if unverified else ""
+        )
         t["output"] = {
             "required": required,
             "received": sorted(by_type),
             "missing": missing,
             "findings": findings,
             "unread_for_human_verification": unread,
+            "unverified": unverified,
         }
         return t["output"]
 
@@ -441,9 +462,10 @@ def fraud_intelligence(ctx: Ctx) -> Decimal:
             ind("FRD-VALUE-VS-IDV", "Repair cost is a high share of IDV", "low", "0.20",
                 f"Estimate INR {est} vs IDV INR {p.idv_inr}.", "Severe collisions can legitimately approach total loss.",
                 "Surveyor to confirm repair vs total-loss economics.")
-        if inc.hour < 4 and not c.third_party_involved and not c.fir_number and c.loss_type == "collision":
+        local = inc.astimezone(IST)
+        if local.hour < 4 and not c.third_party_involved and not c.fir_number and c.loss_type == "collision":
             ind("FRD-NIGHT-NO-WITNESS", "Late-night single-vehicle loss with no police report", "low", "0.15",
-                f"Incident at {inc.strftime('%H:%M')} UTC, no FIR or third party.", "Night driving accidents are common.",
+                f"Incident at {local.strftime('%H:%M')} IST, no FIR or third party.", "Night driving accidents are common.",
                 "Ask for location context and any CCTV/toll records.")
         if any(f["code"] == "DOC-REG-MISMATCH" for f in compute_doc_findings(ctx.db, c)):
             ind("FRD-DOC-MISMATCH", "Documents disagree with the insured vehicle", "high", "0.60",
@@ -530,6 +552,10 @@ def claim_triage(ctx: Ctx) -> dict[str, Any]:
             M("ESTIMATE_ABOVE_FAST_TRACK", f"Estimate INR {est} above fast-track ceiling INR {ctl['low_risk_max_estimate_inr']}")
         if ctx.scratch.get("estimate_anomalies"):
             M("ESTIMATE_DISCREPANCY", "Estimate has pricing discrepancies")
+        unverified = unverified_documents(ctx.db, c)
+        if unverified:
+            M("DOCS_UNVERIFIED", "Documents could not be read automatically and need a person to verify: "
+                                 + ", ".join(u["doc_type"] for u in unverified))
         if detect_prompt_injection(f"{c.description} {c.location}"):
             M("FREE_TEXT_FLAGGED", "Free text contained instruction-like content; handler to review")
         if days_to_intimate(c) > 7:

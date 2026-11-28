@@ -1,6 +1,8 @@
 """Customer communication agent: plain-language, multilingual (en/hi), deterministic templates.
 
-Messages never disclose fraud analysis and never promise an outcome that a human has not decided."""
+Messages never disclose fraud analysis and never promise an outcome that a human has not decided. Handler free text
+(decline rationale, internal notes) is never interpolated into a customer message: only the document-chase prompt, which
+a handler writes for the customer, carries free text."""
 
 from __future__ import annotations
 
@@ -38,8 +40,8 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "hi": "क्लेम {n} का निपटान हो गया है और इसे बंद कर दिया गया है। आपके धैर्य के लिए धन्यवाद।",
     },
     "claim_declined": {
-        "en": "Claim {n}: after review by a claims officer, we are unable to settle this claim. Reason: {detail}. You may escalate to our grievance team.",
-        "hi": "क्लेम {n}: क्लेम अधिकारी की समीक्षा के बाद हम इस क्लेम का निपटान नहीं कर सकते। कारण: {detail}। आप हमारी शिकायत टीम से संपर्क कर सकते हैं।",
+        "en": "Claim {n}: after review by a claims officer, we are unable to settle this claim. The written reasons will be shared with you by the claims team. You may escalate to our grievance team.",
+        "hi": "क्लेम {n}: क्लेम अधिकारी की समीक्षा के बाद हम इस क्लेम का निपटान नहीं कर सकते। लिखित कारण क्लेम टीम द्वारा आपके साथ साझा किए जाएंगे। आप हमारी शिकायत टीम से संपर्क कर सकते हैं।",
     },
 }
 

@@ -19,6 +19,7 @@ from .models import Claim, Document, Garage, Policy, Task, User
 from .scenarios import HOLDERS, POLICIES, SCENARIOS
 from .security import hash_password
 from .services import audit, documents, orchestrator, samples
+from .services.agents import IST
 
 log = logging.getLogger("motorclaim.seed")
 NOW = lambda: datetime.now(UTC)  # noqa: E731
@@ -134,8 +135,8 @@ def seed(db: Session) -> None:
     def make_claim(pol: Policy, holder: User, loss: str, days_ago: float, comps: list[tuple[str, str]], *, desc: str, loc: str,
                    hour: int | None = None, garage: Garage | None = None, reported_days_after: float = 0.5, **flags) -> Claim:
         inc = NOW() - timedelta(days=days_ago)
-        if hour is not None:
-            inc = inc.replace(hour=hour, minute=20)
+        if hour is not None:  # the hour is local (IST) wall-clock time; incidents are stored in UTC
+            inc = inc.astimezone(IST).replace(hour=hour, minute=20).astimezone(UTC)
         c = Claim(
             claim_number=orchestrator.new_claim_number(db), policy_id=pol.id, claimant_user_id=holder.id, status="SUBMITTED",
             loss_type=loss, incident_at=inc, reported_at=min(inc + timedelta(days=reported_days_after), NOW()), location=loc, description=desc,
@@ -159,14 +160,16 @@ def seed(db: Session) -> None:
     c1.reported_at = NOW() - timedelta(days=8, hours=4)
     photo_c1 = docs(c1, aarav)
     orchestrator.process_claim(db, c1, aarav.id)
-    pay = db.execute(select(Claim).where(Claim.id == c1.id)).scalar_one()
-    from .models import Payment
+    from .models import Payment, Settlement
 
-    p1 = db.execute(select(Payment).where(Payment.claim_id == pay.id)).scalars().first()
+    s1 = db.execute(select(Settlement).where(Settlement.claim_id == c1.id, Settlement.status == "approved")).scalars().first()
+    if s1 and c1.status == "APPROVED":  # auto-approval does not move money: finance releases it
+        orchestrator.release_payment(db, c1, s1, actor=finance.id, idempotency_key=f"seed-{c1.claim_number}")
+    p1 = db.execute(select(Payment).where(Payment.claim_id == c1.id)).scalars().first()
     if p1:
         orchestrator.reconcile_payment(db, p1, finance)
 
-    # 2 ── Fast-track, auto-approved, payment in flight ────────────────────────────────────────
+    # 2 ── Fast-track, auto-approved, awaiting finance release ────────────────────────────────────────
     c2 = make_claim(p_creta, aarav, "collision", 2, [("side_mirror_left", "minor"), ("tail_lamp_right", "minor")],
                     desc="Side-swiped by a two-wheeler in traffic. Mirror cracked and tail lamp broken.", loc="Whitefield Main Rd, Bengaluru",
                     garage=g_net, reported_days_after=0.1)
@@ -351,7 +354,7 @@ def seed(db: Session) -> None:
         except Exception:  # noqa: BLE001 - one odd scenario must never stop the app from starting
             log.exception("scenario %s failed (%s)", i, sc["title"])
 
-    originals = {c1: ("Parking scrape, paid and closed", "Fast-track"), c2: ("Side-swipe, auto-approved, payment in flight", "Fast-track"),
+    originals = {c1: ("Parking scrape, paid and closed", "Fast-track"), c2: ("Side-swipe, auto-approved, awaiting finance release", "Fast-track"),
                  c3: ("Low-risk claim above the auto-approval limit", "Fast-track"), c4: ("Garage estimate with anomalies, deadline breached", "Estimate checks"),
                  c5: ("Survey done, awaiting manager approval", "Collision"), c6: ("Night-time claim with fraud signals", "Fraud signals"),
                  c7: ("Flood total loss, awaiting manager", "Flood"), c8: ("Documents missing, customer asked", "Coverage"),
