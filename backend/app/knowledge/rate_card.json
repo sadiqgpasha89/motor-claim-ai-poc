@@ -1,0 +1,43 @@
+{
+  "rate_card_id": "RC-IN-2026-POC-V1",
+  "disclaimer": "Synthetic demo rate card. Not real OEM/OES pricing.",
+  "labour_rate_inr_per_hour": { "economy": "450.00", "premium": "700.00", "ev": "850.00" },
+  "paint_rate_inr_per_panel": { "economy": "2800.00", "premium": "4500.00", "ev": "4800.00" },
+  "consumables_pct_of_labour_and_paint": "0.05",
+  "tolerance_pct": "0.15",
+  "labour_hours_tolerance_pct": "0.30",
+  "severity_labour_factor": { "minor": "1.0", "moderate": "2.0", "severe": "3.5" },
+  "components": {
+    "front_bumper":   { "label": "Front bumper",        "category": "plastic",  "painted": true,  "labour_hours": 2.0, "part_price": { "economy": "9500",  "premium": "22000", "ev": "24000" } },
+    "rear_bumper":    { "label": "Rear bumper",         "category": "plastic",  "painted": true,  "labour_hours": 2.0, "part_price": { "economy": "8800",  "premium": "20000", "ev": "22000" } },
+    "bonnet":         { "label": "Bonnet",              "category": "metal",    "painted": true,  "labour_hours": 3.0, "part_price": { "economy": "14500", "premium": "34000", "ev": "36000" } },
+    "boot_lid":       { "label": "Boot lid",            "category": "metal",    "painted": true,  "labour_hours": 3.0, "part_price": { "economy": "12500", "premium": "30000", "ev": "32000" } },
+    "front_left_fender":  { "label": "Front left fender",  "category": "metal", "painted": true, "labour_hours": 2.5, "part_price": { "economy": "6500", "premium": "15000", "ev": "16500" } },
+    "front_right_fender": { "label": "Front right fender", "category": "metal", "painted": true, "labour_hours": 2.5, "part_price": { "economy": "6500", "premium": "15000", "ev": "16500" } },
+    "front_left_door":  { "label": "Front left door",  "category": "metal", "painted": true, "labour_hours": 4.0, "part_price": { "economy": "13000", "premium": "32000", "ev": "34000" } },
+    "front_right_door": { "label": "Front right door", "category": "metal", "painted": true, "labour_hours": 4.0, "part_price": { "economy": "13000", "premium": "32000", "ev": "34000" } },
+    "rear_left_door":   { "label": "Rear left door",   "category": "metal", "painted": true, "labour_hours": 4.0, "part_price": { "economy": "12000", "premium": "30000", "ev": "32000" } },
+    "rear_right_door":  { "label": "Rear right door",  "category": "metal", "painted": true, "labour_hours": 4.0, "part_price": { "economy": "12000", "premium": "30000", "ev": "32000" } },
+    "roof":           { "label": "Roof panel",          "category": "metal",    "painted": true,  "labour_hours": 8.0, "part_price": { "economy": "26000", "premium": "62000", "ev": "66000" } },
+    "windshield":     { "label": "Windshield",          "category": "glass",    "painted": false, "labour_hours": 2.0, "part_price": { "economy": "8500",  "premium": "24000", "ev": "26000" } },
+    "headlamp_left":  { "label": "Headlamp (left)",     "category": "glass",    "painted": false, "labour_hours": 1.0, "part_price": { "economy": "7500",  "premium": "26000", "ev": "28000" } },
+    "headlamp_right": { "label": "Headlamp (right)",    "category": "glass",    "painted": false, "labour_hours": 1.0, "part_price": { "economy": "7500",  "premium": "26000", "ev": "28000" } },
+    "tail_lamp_left": { "label": "Tail lamp (left)",    "category": "glass",    "painted": false, "labour_hours": 0.8, "part_price": { "economy": "4500",  "premium": "14000", "ev": "15000" } },
+    "tail_lamp_right":{ "label": "Tail lamp (right)",   "category": "glass",    "painted": false, "labour_hours": 0.8, "part_price": { "economy": "4500",  "premium": "14000", "ev": "15000" } },
+    "side_mirror_left":  { "label": "Side mirror (left)",  "category": "plastic", "painted": false, "labour_hours": 0.7, "part_price": { "economy": "3200", "premium": "9500", "ev": "10500" } },
+    "side_mirror_right": { "label": "Side mirror (right)", "category": "plastic", "painted": false, "labour_hours": 0.7, "part_price": { "economy": "3200", "premium": "9500", "ev": "10500" } },
+    "radiator":       { "label": "Radiator / condenser", "category": "metal",   "painted": false, "labour_hours": 3.0, "part_price": { "economy": "9800",  "premium": "24000", "ev": "0" } },
+    "airbag":         { "label": "Airbag module",       "category": "airbag",   "painted": false, "labour_hours": 3.5, "part_price": { "economy": "32000", "premium": "78000", "ev": "82000" }, "high_risk": true },
+    "ev_battery":     { "label": "HV battery pack",     "category": "battery",  "painted": false, "labour_hours": 12.0, "part_price": { "economy": "0", "premium": "0", "ev": "620000" }, "high_risk": true, "ev_only": true },
+    "tyre":           { "label": "Tyre",                "category": "rubber",   "painted": false, "labour_hours": 0.5, "part_price": { "economy": "5200",  "premium": "14500", "ev": "15500" } }
+  },
+  "actions": {
+    "plastic": { "minor": "repair", "moderate": "replace", "severe": "replace" },
+    "metal":   { "minor": "repair", "moderate": "repair",  "severe": "replace" },
+    "glass":   { "minor": "replace", "moderate": "replace", "severe": "replace" },
+    "rubber":  { "minor": "replace", "moderate": "replace", "severe": "replace" },
+    "airbag":  { "minor": "replace", "moderate": "replace", "severe": "replace" },
+    "battery": { "minor": "replace", "moderate": "replace", "severe": "replace" }
+  },
+  "repair_part_fraction": "0.10"
+}

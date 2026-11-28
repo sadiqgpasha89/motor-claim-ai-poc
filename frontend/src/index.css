@@ -1,0 +1,33 @@
+@import "@fontsource-variable/public-sans";
+@import "@fontsource-variable/source-serif-4";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { background: theme("colors.ground"); color: theme("colors.ink"); }
+  body { font-family: theme("fontFamily.sans"); font-size: 14.5px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { font-family: theme("fontFamily.serif"); letter-spacing: -0.01em; }
+  :focus-visible { outline: 2px solid theme("colors.brand.DEFAULT"); outline-offset: 2px; border-radius: 4px; }
+  .num { font-variant-numeric: tabular-nums; }
+}
+
+@layer components {
+  .panel { @apply bg-paper border border-line rounded-md; }
+  .panel-h { @apply px-4 py-3 border-b border-line flex items-center justify-between gap-3; }
+  .panel-h h3 { @apply text-[17px] font-semibold; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-md px-3.5 py-2 text-sm font-semibold border transition-colors disabled:opacity-50 disabled:cursor-not-allowed; }
+  .btn-primary { @apply btn bg-brand text-white border-brand hover:bg-brand-dark; }
+  .btn-ghost { @apply btn bg-paper text-ink border-line hover:bg-ground; }
+  .btn-danger { @apply btn bg-paper text-bad border-bad hover:bg-bad-soft; }
+  .field { @apply w-full rounded-md border border-line bg-paper px-3 py-2 text-sm placeholder:text-mute/70; }
+  .label { @apply block text-[13px] font-semibold mb-1; }
+  .chip { @apply inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold; }
+  .th { @apply text-left text-[12.5px] font-semibold text-mute px-4 py-2 border-b border-line bg-ground/60; }
+  .td { @apply px-4 py-2.5 border-b border-line/70 align-top; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rail-lit { animation: rail 700ms ease-out both; transform-origin: left; }
+  @keyframes rail { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+}
