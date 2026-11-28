@@ -1,0 +1,39 @@
+# Motor Claim AI: working POC
+
+An end-to-end motor insurance claims platform: first notice of loss (FNOL) → documents → coverage → damage → fraud → triage → settlement → maker-checker approval → payment → closed. It implements the design in [sadiqgpasha89/motor-claim-ai](https://github.com/sadiqgpasha89/motor-claim-ai) as running software. All data is synthetic.
+
+## Run it
+
+```bash
+# Docker (one command)
+docker compose up --build        # http://localhost:8000  (API docs: /api/docs)
+
+# or locally
+make setup && make run           # builds the UI, serves it from FastAPI on :8000
+# dev mode: (cd backend && .venv/bin/uvicorn app.main:app --reload) and (cd frontend && npm run dev)
+make test                        # 34 backend tests
+```
+
+Demo logins, all with password `Demo@1234`: `policyholder@demo.in`, `handler@demo.in`, `manager@demo.in`, `finance@demo.in`, `surveyor@demo.in`, `siu@demo.in`, `auditor@demo.in`. The login page has a persona picker.
+
+## Demo walkthrough
+
+| Persona | Try this |
+|---|---|
+| Policyholder | **File a claim** (4-step wizard, attach the sample document), watch the journey rail. Customers never see fraud, agent traces or audit. |
+| Handler | CLM-00003 is waiting for approval; CLM-00009 is a human-review case (expired policy). |
+| Manager | Approvals queue: CLM-00005, CLM-00007 (flood total loss). Only managers can reject. |
+| Surveyor / SIU | CLM-00004 (inflated garage estimate), CLM-00006 (fraud score 0.73, which only routes to a person). |
+| Finance | CLM-00011 is approved: release payment, then confirm the bank credit to close. |
+| Auditor | Audit trail with hash-chain verification. |
+
+## Architecture
+
+- **Backend**: FastAPI, SQLAlchemy 2 (SQLite by default; set `DATABASE_URL` for Postgres), JWT auth, correlation IDs, JSON logs.
+- **Frontend**: Vite, React 18, TypeScript (strict), Tailwind, TanStack Query.
+- **Agents** (deterministic rules; the LLM is optional and only writes the summary): FNOL concierge (prompt-injection scan), document intelligence, coverage (TF-IDF clause retrieval, never auto-declines), damage assessment (rate card), estimate validation, fraud (advisory score, never rejects), triage, settlement (exact `Decimal`, depreciation, add-ons, constructive-total-loss), QA.
+- **Governance**: 15+ state workflow; fast-track auto-approval (net ≤ ₹25,000, low risk, covered, no anomalies); delegation-of-authority tiers; maker cannot approve own work; fraud score can never be cited for rejection; finance-only payments with idempotency keys and a double-payment guard; SHA-256 hash-chained audit log; IRDAI-style SLA clocks; role-based redaction; IDOR returns 404.
+
+## Limits of this POC
+
+Image and scanned-document OCR and vision are stubbed (images are flagged "needs a person to verify"); text and PDF are read for real. The LLM provider defaults to `none`. The login rate limiter is in-process. SQLite is the default store. Bank, SMS and WhatsApp integrations are simulated.

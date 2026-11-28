@@ -1,0 +1,11 @@
+services:
+  app:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      SEED_DEMO_DATA: "true"
+      JWT_SECRET: "dev-only-secret-change-me-0123456789abcdef"
+      # For Postgres: DATABASE_URL: postgresql+psycopg://claims:claims@db/claims  (add psycopg to deps)
+    volumes: ["claims-data:/data"]
+volumes:
+  claims-data:
