@@ -124,3 +124,11 @@ def test_upload_validation_blocks_spoofed_and_disallowed_files():
         documents.store("c1", "evil.exe", b"MZ...")
     with pytest.raises(DomainError):
         documents.store("c1", "photo.png", b"not really a png")
+
+
+def test_database_urls_use_the_psycopg_driver():
+    from app.db import normalise_url
+
+    assert normalise_url("postgres://u:p@h:6543/db") == "postgresql+psycopg://u:p@h:6543/db"
+    assert normalise_url("postgresql://u:p@h/db") == "postgresql+psycopg://u:p@h/db"
+    assert normalise_url("sqlite:///x.db") == "sqlite:///x.db"
