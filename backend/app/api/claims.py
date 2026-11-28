@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from ..config import get_settings
 from ..db import get_db
 from ..errors import DomainError, ErrorCode
 from ..models import Claim, Document, Policy, Task, User
@@ -59,6 +62,7 @@ def create_claim(body: ClaimIn, user: User = Depends(require_roles(*STAFF_INTAKE
 def list_claims(
     status: str | None = None,
     tier: str | None = None,
+    group: str | None = Query(default=None, max_length=40),
     q: str | None = Query(default=None, max_length=60),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -74,9 +78,11 @@ def list_claims(
         stmt = stmt.where(Claim.status == status)
     if tier and user.role not in {Role.POLICYHOLDER.value, Role.GARAGE.value}:
         stmt = stmt.where(Claim.risk_tier == tier)
+    if group:
+        stmt = stmt.where(Claim.use_case_group == group)
     if q:
         like = f"%{q.strip()}%"
-        stmt = stmt.where(or_(Claim.claim_number.ilike(like), Policy.vehicle_reg.ilike(like), Policy.holder_name.ilike(like)))
+        stmt = stmt.where(or_(Claim.claim_number.ilike(like), Policy.vehicle_reg.ilike(like), Policy.holder_name.ilike(like), Claim.use_case.ilike(like)))
     total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
     rows = db.execute(stmt.order_by(Claim.created_at.desc()).limit(limit).offset(offset)).unique().scalars().all()
     internal = user.role not in {Role.POLICYHOLDER.value, Role.GARAGE.value}
@@ -128,6 +134,25 @@ def get_max() -> int:
     from ..config import get_settings
 
     return get_settings().max_upload_bytes
+
+
+_MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".pdf": "application/pdf", ".txt": "text/plain; charset=utf-8"}
+
+
+@router.get("/{claim_id}/documents/{doc_id}/file")
+def document_file(claim_id: str, doc_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Streams an evidence file for viewing. Access follows the claim: other customers' claims return 404."""
+    c = get_claim(db, claim_id, user)
+    doc = db.get(Document, doc_id)
+    if not doc or doc.claim_id != c.id:
+        raise DomainError(ErrorCode.NOT_FOUND, "Document not found", 404)
+    path = Path(get_settings().upload_dir) / doc.storage_path
+    if not path.is_file():
+        raise DomainError(ErrorCode.NOT_FOUND, "The stored file is no longer available", 404)
+    audit.record(db, actor=user.id, action="document.viewed", claim_id=c.id, payload={"document_id": doc.id, "filename": doc.filename})
+    db.commit()
+    return FileResponse(path, media_type=_MEDIA.get(path.suffix.lower(), "application/octet-stream"), filename=doc.filename,
+                        content_disposition_type="inline", headers={"Cache-Control": "private, max-age=300"})
 
 
 @router.post("/{claim_id}/estimates", status_code=201)

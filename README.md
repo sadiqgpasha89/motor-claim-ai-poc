@@ -11,7 +11,7 @@ docker compose up --build        # http://localhost:8000  (API docs: /api/docs)
 # or locally
 make setup && make run           # builds the UI, serves it from FastAPI on :8000
 # dev mode: (cd backend && .venv/bin/uvicorn app.main:app --reload) and (cd frontend && npm run dev)
-make test                        # 34 backend tests
+make test                        # 36 backend tests
 ```
 
 Demo logins, all with password `Demo@1234`: `policyholder@demo.in`, `handler@demo.in`, `manager@demo.in`, `finance@demo.in`, `surveyor@demo.in`, `siu@demo.in`, `auditor@demo.in`. The login page has a persona picker.
@@ -26,6 +26,12 @@ Demo logins, all with password `Demo@1234`: `policyholder@demo.in`, `handler@dem
 | Surveyor / SIU | CLM-00004 (inflated garage estimate), CLM-00006 (fraud score 0.73, which only routes to a person). |
 | Finance | CLM-00011 is approved: release payment, then confirm the bank credit to close. |
 | Auditor | Audit trail with hash-chain verification. |
+
+## Use-case library and evidence viewer
+
+The demo ships with 61 synthetic claims across 14 categories (fast-track, glass, collision, natural calamity, vandalism, overturning, flood, fire, theft, total loss, EV, fraud signals, estimate checks and coverage questions). Each is replayed through the real pipeline at start-up, so its state is what the agents and approval rules actually produce. Browse them under **Use-case library**. Seed ids are deterministic, so serverless instances that each seed their own copy stay consistent.
+
+Damage photos are generated PNG illustrations. Open any document from a claim to view it in the viewer (arrow keys to move, Esc to close, zoom and download). Files are served by an authenticated endpoint, `GET /claims/{id}/documents/{doc_id}/file`, which follows the same access rules as the claim.
 
 ## Architecture
 

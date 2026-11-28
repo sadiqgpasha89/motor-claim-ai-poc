@@ -57,7 +57,7 @@ def claim_brief(db: Session, c: Claim, internal: bool) -> dict[str, Any]:
         "estimated_loss_inr": str(c.estimated_loss_inr),
         "net_payable_inr": str(latest.net_payable_inr) if latest else None,
         "settlement_status": latest.status if latest else None,
-        "sla": sla,
+        "sla": sla, "use_case": c.use_case, "use_case_group": c.use_case_group,
     }
     if internal:
         out.update({"risk_tier": c.risk_tier, "path_code": c.path_code, "fraud_score": str(c.fraud_score),

@@ -7,6 +7,7 @@ import AuditTrail from "./pages/AuditTrail";
 import ClaimDetail from "./pages/ClaimDetail";
 import Claims from "./pages/Claims";
 import Dashboard from "./pages/Dashboard";
+import Library from "./pages/Library";
 import Login from "./pages/Login";
 import NewClaim from "./pages/NewClaim";
 import Payments from "./pages/Payments";
@@ -31,6 +32,7 @@ export default function App() {
         <Route path="claims" element={<Claims />} />
         <Route path="claims/new" element={<NewClaim />} />
         <Route path="claims/:id" element={<ClaimDetail />} />
+        <Route path="library" element={CUSTOMER.has(user.role) ? <Navigate to="/claims" replace /> : <Library />} />
         <Route path="tasks" element={<Tasks />} />
         <Route path="approvals" element={<Approvals />} />
         <Route path="payments" element={<Payments />} />

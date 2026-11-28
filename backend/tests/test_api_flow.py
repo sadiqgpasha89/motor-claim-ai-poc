@@ -10,6 +10,11 @@ API = "/api/v1"
 H = lambda r: r  # noqa: E731
 
 
+def by_number(client, headers, number):
+    items = client.get(f"{API}/claims?limit=200", headers=headers).json()["items"]
+    return next(c for c in items if c["claim_number"] == number)
+
+
 def get(client, headers, claim_id):
     r = client.get(f"{API}/claims/{claim_id}", headers=headers)
     assert r.status_code == 200, r.text
@@ -190,8 +195,7 @@ def test_coverage_exclusion_is_referred_and_only_a_manager_can_decline(client, l
 
 def test_siu_substantiated_goes_to_a_manager_never_auto_rejects(client, login):
     siu, surveyor, manager = login("siu@demo.in"), login("surveyor@demo.in"), login("manager@demo.in")
-    items = client.get(f"{API}/claims?status=INVESTIGATION_REQUIRED&tier=HIGH", headers=login("handler@demo.in")).json()["items"]
-    flagged = next(c for c in items if Decimal(c["fraud_score"]) >= Decimal("0.65"))
+    flagged = by_number(client, login("handler@demo.in"), "CLM-2026-00006")
     c = get(client, login("handler@demo.in"), flagged["id"])
     assert {i["code"] for i in c["fraud_indicators"]} >= {"FRD-EARLY-INCIDENT", "FRD-DUP-EVIDENCE-HASH"}
     assert all(i["benign_explanation"] for i in c["fraud_indicators"])  # every signal ships with an innocent explanation
@@ -208,8 +212,7 @@ def test_siu_substantiated_goes_to_a_manager_never_auto_rejects(client, login):
 
 
 def test_garage_estimate_validation_flags_duplicates_and_inflation(client, login):
-    items = client.get(f"{API}/claims?status=SURVEY_REQUIRED", headers=login("handler@demo.in")).json()["items"]
-    target = next(c for c in items if c["vehicle_reg"] == "KA01AB1234")
+    target = by_number(client, login("handler@demo.in"), "CLM-2026-00004")
     c = get(client, login("handler@demo.in"), target["id"])
     est = next(e for e in c["estimates"] if e["source"] == "garage")
     codes = {a["code"] for a in est["anomalies"]}
@@ -255,3 +258,20 @@ def test_validation_errors_use_the_standard_envelope(client, login):
     r = client.post(f"{API}/claims", headers=login("policyholder@demo.in"), json={"policy_id": "x", "loss_type": "meteor"})
     assert r.status_code == 422 and r.json()["error"]["code"] == "VALIDATION_ERROR"
     assert r.headers["X-Correlation-ID"]
+
+
+def test_document_file_is_viewable_and_access_controlled(client, login):
+    # handler can open an image evidence file; another customer cannot (404, not 403)
+    h = login("handler@demo.in")
+    target = by_number(client, h, "CLM-2026-00001")
+    detail = client.get(f"/api/v1/claims/{target['id']}", headers=h).json()
+    photo = next(d for d in detail["documents"] if d["doc_type"] == "damage_photo")
+    r = client.get(f"/api/v1/claims/{target['id']}/documents/{photo['id']}/file", headers=h)
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content.startswith(b"\x89PNG")
+    other = login("policyholder2@demo.in")
+    assert client.get(f"/api/v1/claims/{target['id']}/documents/{photo['id']}/file", headers=other).status_code == 404
+
+
+def test_seed_has_sixty_one_claims(client, login):
+    h = login("manager@demo.in")
+    assert client.get("/api/v1/claims?limit=1", headers=h).json()["total"] >= 61

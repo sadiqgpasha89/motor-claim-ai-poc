@@ -30,6 +30,7 @@ function Trend({ data }: { data: J[] }) {
 
 export default function Dashboard() {
   const { data: k, error } = useQuery({ queryKey: ["kpis"], queryFn: () => api<J>("/dashboard/kpis") });
+  const { data: lib } = useQuery({ queryKey: ["library"], queryFn: () => api<J[]>("/reference/use-cases") });
   if (error) return <ErrorBox error={error} />;
   if (!k) return <Spinner />;
   const tierTotal = k.by_tier.reduce((a: number, t: J) => a + t.count, 0) || 1;
@@ -50,6 +51,18 @@ export default function Dashboard() {
         <Figure label="Deadlines at risk" value={String(slaRisk)} note={`${k.sla.breached} overdue, ${k.sla.paused} paused`} to="/claims" />
         <Figure label="Paid out" value={money(k.money.paid_inr)} note={`${money(k.money.in_flight_inr)} in flight`} to="/payments" />
       </div>
+
+      {lib && lib.length > 0 && (
+        <Panel title={`Explore ${lib.reduce((n: number, g: J) => n + g.items.length, 0)} use cases`} action={<Link to="/library" className="text-sm text-brand hover:underline">Open the library</Link>}>
+          <div className="p-4 flex flex-wrap gap-2">
+            {lib.map((g: J) => (
+              <Link key={g.group} to={`/claims?group=${encodeURIComponent(g.group)}`} className="rounded-full border border-line px-3 py-1.5 text-sm hover:border-brand hover:bg-brand-soft/50">
+                {g.group} <span className="text-mute">{g.items.length}</span>
+              </Link>
+            ))}
+          </div>
+        </Panel>
+      )}
 
       <div className="grid lg:grid-cols-3 gap-6">
         <Panel title="Where claims are" className="lg:col-span-2">
